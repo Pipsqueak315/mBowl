@@ -150,6 +150,13 @@ check(kept().some((n) => n.endsWith('-n3-before-restore.json')), 'phone data kep
 await wait(1100);
 eq((await S.readSessions()).length, 2, 'nothing undoes the restore afterwards');
 eq((await B.restoreBackup()).success, true, 'restore from the in-app file works');
+// a launch backup that starts mid-restore must not leave old data in the file
+files.set(MAIN, { text: JSON.stringify({ version: 1, sessions: [session(60)], balls: [], settings: {}, reference: {} }), mtime: 77 });
+const restoring = B.restoreBackup();
+void B.writeBackup();
+eq((await restoring).success, true, 'restore with a backup racing it succeeds');
+eq(main().sessions.map((s) => s.id), (await S.readSessions()).map((s) => s.id), 'file and phone agree afterwards');
+eq((await B.restoreFromPickedJson(pretty)).success, true, 'restore again');
 eq((await B.restoreFromPickedJson('{"sessions":null}')).success, false, 'a bad file is refused');
 eq((await S.readSessions()).length, 2, 'a refused file changes nothing');
 check(!Number.isNaN(Date.parse(await B.lastBackupAt())), 'last backup time comes from the file');

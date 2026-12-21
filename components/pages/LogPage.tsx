@@ -1022,10 +1022,12 @@ export default function LogPage() {
     haptic.success(); // v2.1 P7: after the write landed
 
     submitIdRef.current = null;
-    resetForm();
+    // Before resetForm, which fills the new form's house from this ref: after a
+    // backfilled night it must be the latest-dated house, not the one just saved.
     const nowSaved = [session, ...others];
     setHistory(nowSaved);
     defaultHouseRef.current = lastHouse(nowSaved);
+    resetForm();
     router.navigate('/(tabs)/stats');
     return true;
   }

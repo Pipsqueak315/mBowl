@@ -462,7 +462,12 @@ export async function restoreBackup(): Promise<Result> {
     if (!checkPayload(json).ok) return restoreFromJson(json); // reports why, writes nothing
     if (!(await keepCurrentState())) return KEEP_FAILED;
     const result = await restoreFromJson(json);
-    if (result.success) notifyDataChanged('restore');
+    if (result.success) {
+      // The launch backup can start in the middle of a restore made right after
+      // opening the app; write again so the file ends up as the restored data.
+      await writeBackup();
+      notifyDataChanged('restore');
+    }
     return result;
   } catch (e) {
     console.error('[backup] restoreBackup failed', e);

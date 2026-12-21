@@ -25,7 +25,7 @@ import { KEYS, readFramesInProgress, writeFramesInProgress, clearFramesInProgres
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import ScalePressable from '@/components/ScalePressable';
 import PinDeck from '@/components/PinDeck';
-import { MISS_TAGS, MISS_LABELS, isMissTag } from '@/src/extras';
+import { MISS_TAGS, MISS_LABELS } from '@/src/extras';
 import type { MissTag } from '@/src/types';
 import SegmentedControl from '@/components/v2/SegmentedControl';
 import Scorecard from '@/components/v2/Scorecard';
