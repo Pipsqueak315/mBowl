@@ -1,12 +1,12 @@
 # mBowl — Claude Code Instructions
 
 **Full spec:** `mBowl-SPEC.md` in this project folder. Read it before writing any code.
-**Session state:** `mBowl-SessionBrief-REV35.md` — check this for current phase and notes (START HERE + NEXT).
-**v2.1 (Nov 24):** everything after the Nov 24 polish + performance audit is **v2.1** -- `docs/V2.1-AUDIT.md` (46 P items in 5 batches, D1-D5 decided). **Batch 1 (Feel) shipped Nov 24 night** (`f9c54dd`, update group 65139eb1) -- device checks pending, REV35 START HERE.
+**Session state:** `mBowl-SessionBrief-REV36.md` — check this for current phase and notes (START HERE + NEXT).
+**v2.1 (Nov 24):** everything after the Nov 24 polish + performance audit is **v2.1** -- `docs/V2.1-AUDIT.md` (46 P items in 5 batches, D1-D5 decided). **Batch 1 (Feel) shipped Nov 24 night** (`f9c54dd`, update group 65139eb1) -- device checks pending (REV35). **Batches 2, 3, 4a built Dec 21 on `v2.1-batch4`, not shipped** -- REV36 START HERE (needs a fresh export first).
 **Audit fix lists (closed):** `docs/PHASE28-AUDIT.md` (Nov 11 — M / S / N IDs; pre-league batch M2, S17–S20 shipped `20bfa97`) + `docs/AUDIT-FABLE-NOV14.md` (Nov 14 independent re-audit — F IDs; new MUST F1 backup overwrite). **After-league batch (Nov 17):** Parts A–D built on branch `after-league` (CI green, 3 reviewer passes), **shipped Nov 18** (update group 766e68a8, confirmed good on the Duo Nov 20). Both audits are **closed** (Nov 24): Part E + the leftover NICE items shipped in Phase 31A.
 **Duo roadmap + design spec:** `docs/mBowl-DuoPlan.md` (v1.8) — Phases 25–28, **all complete** (Nov 24). Read the brief's START HERE section first.
 **Phase 28 (v2 redesign):** `docs/mBowl-Phase28-BuildSpec.md` — WP1–WP7 all built and shipped Nov 10 night; v2 tokens + layout/page/live-game helpers in `src/v2/`, shared controls in `components/v2/`, tab pages in `components/pages/`.
-**Phase 31A (Nov 24):** v2 close-out shipped (`684e8eb`, update group f6e4a8ef). **Phase 31B (Nov 24):** Tier 2 shipped (`72936ba`, update group 1c64459a) -- new optional fields (frame `missTag`; game `speed`/`feet`/`target`/`switchFrame`/`switchBall`; session `house`/`condition`/`drill`; ball `resurfacedOn`/`oilExtractedOn`), helpers in `src/extras.ts`, UI in `components/GameExtrasFields.tsx` -- REV35 START HERE. **Phase 30B (Nov 24):** Reference restyle + right-handed content v2 (`src/referenceContent.ts`) + one-time REFERENCE upgrade (`src/referenceUpgrade.ts`, stamp `referenceVersion`), update group 7ac39a2a. **Marcus is right-handed** -- Reference directions depend on it. **Phase 29 (Nov 21) + 30A (Nov 23):** Path to goal + Spare leak (`02db869`, e7cd0dff), then 190 recipe + Leave -> fix + Tilt cost (`492209a`, update group 814db029) on Stats -- REV35 START HERE. **Status (Nov 24 night):** `master` = **2.0.0 / SDK 58** @ `f9c54dd` (v2.1 Batch 1), live on the Duo as update group 65139eb1 (previous: 1c64459a = Phase 31B); every change since the v2 binary has shipped over the air (`ota.yml`, manual dispatch from `master`; history + rollback targets in `docs/ROLLBACK.md`). OTAs reach only 2.0.0 builds (runtime policy `appVersion`); the old phone stays on 1.0.0 as the fallback. Data baseline (export 2026-11-24 18:09Z): 46 sessions / 143 games. **Next:** REV35 → START HERE (v2.1 Batch 1 device checks, then v2.1 Batch 2 -- Level 2, backup gate first). Run `npm run check` (CI runs it on every push) before calling anything done.
+**Phase 31A (Nov 24):** v2 close-out shipped (`684e8eb`, update group f6e4a8ef). **Phase 31B (Nov 24):** Tier 2 shipped (`72936ba`, update group 1c64459a) -- new optional fields (frame `missTag`; game `speed`/`feet`/`target`/`switchFrame`/`switchBall`; session `house`/`condition`/`drill`; ball `resurfacedOn`/`oilExtractedOn`), helpers in `src/extras.ts`, UI in `components/GameExtrasFields.tsx` -- REV35 START HERE. **Phase 30B (Nov 24):** Reference restyle + right-handed content v2 (`src/referenceContent.ts`) + one-time REFERENCE upgrade (`src/referenceUpgrade.ts`, stamp `referenceVersion`), update group 7ac39a2a. **Marcus is right-handed** -- Reference directions depend on it. **Phase 29 (Nov 21) + 30A (Nov 23):** Path to goal + Spare leak (`02db869`, e7cd0dff), then 190 recipe + Leave -> fix + Tilt cost (`492209a`, update group 814db029) on Stats -- REV35 START HERE. **Status (Nov 24 night):** `master` = **2.0.0 / SDK 58** @ `f9c54dd` (v2.1 Batch 1), live on the Duo as update group 65139eb1 (previous: 1c64459a = Phase 31B); every change since the v2 binary has shipped over the air (`ota.yml`, manual dispatch from `master`; history + rollback targets in `docs/ROLLBACK.md`). OTAs reach only 2.0.0 builds (runtime policy `appVersion`); the old phone stays on 1.0.0 as the fallback. Data baseline (export 2026-11-24 18:09Z): 46 sessions / 143 games. **Next:** REV36 → START HERE. Run `npm run check` (CI runs it on every push) before calling anything done.
 
 ---
 
@@ -18,7 +18,7 @@ A personal iPhone bowling tracker and reference app built in React Native via Ex
 
 ## Current Phase
 
-**Check mBowl-SessionBrief-REV35.md for current phase before starting any session.**
+**Check mBowl-SessionBrief-REV36.md for current phase before starting any session.**
 
 At the top of each session Marcus will tell you which phase he's on. Read the Spec for full context on that phase before writing any code.
 
@@ -123,6 +123,10 @@ Write strategy: full replace on every save, delete, or edit.
 
 **Writes (Nov 15, Part A):** every writer returns `Promise<boolean>` (sessions/balls: true = the primary landed; a failed primary skips the shadow). Anything that writes must read with the `*Result` variant first — `readSessionsResult` / `readBallsResult` / `readSettingsResult` / `readReferenceResult` — and refuse on 'invalid' / 'error'; never write from inside a `setState` updater. After a failed sessions write call `revertSessionsCache(previous)` (AsyncStorage 2.2.0 iOS caches a value before the file write fails). After a successful write that other pages show, call `notifyDataChanged(source)` (`src/dataEvents.ts`).
 
+**Shared reads (v2.1 P15):** `readX()` / `readXResult()` return the SAME object while the stored text is unchanged. Never mutate it -- copy before sort / push. Compare by identity to see if data changed.
+
+**Backup writes (v2.1 P13):** `writeBackup()` = now (Submit, edit, delete, export); `scheduleBackup()` = soon, bursts share one write (Settings, Reference, launch).
+
 **Backup file:** `writeBackup()` skips if ANY of the four reads is invalid/error, and copies the old file to `Documents/Backups/` before replacing it (`mBowl-kept-*` when a session would be dropped, `mBowl-daily-*` once a day). Every restore saves the current phone data as a kept copy first and aborts if it can't. First launch with sessions 'missing' restores from a backup file on the phone before seeding. Rollback of an OTA: `.github/workflows/rollback.yml` + `docs/ROLLBACK.md`.
 
 ---
@@ -226,6 +230,11 @@ mBowl/
 │   ├── extras.ts            — Phase 31B: miss tags, line/speed/switch, house/condition, drill, ball wear, recap, CSV
 │   ├── framesParam.ts       — N23: safe frames route param
 │   ├── pinLayout.ts         — N9: the one PIN_ROWS
+│   ├── frames.ts            — v2.1 D2: the ONE strike / spare / open rule (10 frames, fill balls don't count)
+│   ├── scoring.ts           — v2.1 P40: the scorer + pin-deck helpers (from log-frames)
+│   ├── stats.ts             — v2.1 P41: Stats math (from StatsPage)
+│   ├── coalesce.ts          — v2.1 P13: one job at a time, bursts share a run
+│   ├── backupNames.ts       — v2.1 P13/P14: kept-copy names + what a backup holds
 │   ├── haptics.ts           — v2.1 P7: the one haptics map (select / tap / mark / success / warning)
 │   ├── v2/                  — Phase 28: theme.ts (tokens), layout.ts (useLayoutClass), page.tsx (PageContext, usePageWidth, useSideInsets, usePageVisible, useBleed), motion.ts (animateNextLayout), liveGame.ts
 │   ├── notifications.ts     — SideStore cert reminder (6-day repeating, iOS only)
@@ -235,7 +244,7 @@ mBowl/
 ├── scripts/
 │   ├── gen-assets.js        — icon/splash asset generation
 │   ├── phase24-verify.mjs   — Phase 24 season/metric harness (--data <file>, --seeds)
-│   ├── checks/              — npm run check (leaves, seasons, goals, insights, reference, extras, rules + seeds harness) + backup-check
+│   ├── checks/              — npm run check (leaves, seasons, goals, insights, reference, extras, plumbing, scoring, stats, rules + seeds harness) + backup-check + bands
 │   ├── mac-build.sh         — Mac build helper: setup + open Xcode, then `package` → .ipa → iCloud/GitHub (signing stays in Xcode)
 │   └── ship-ota.mjs         — npm run ship:ota — the only hand-run OTA path
 ├── .claude/                 — hooks, skills (/feature /ship /audit /backup-check), reviewer agent
