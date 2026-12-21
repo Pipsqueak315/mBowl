@@ -631,7 +631,8 @@ export default function HistoryPage({ embedded = false }: { embedded?: boolean }
   const resetSeasonRef = useRef(true);
   useEffect(() => onDataChanged((source) => {
     if (source === 'restore') resetSeasonRef.current = true;
-    if (source !== 'history') setDataTick(n => n + 1);
+    // v2.1 P16: Reference text isn't shown here.
+    if (source !== 'history' && source !== 'reference') setDataTick(n => n + 1);
   }), []);
   // One History write at a time (a fast second swipe-delete or Save).
   const writingRef = useRef(false);
@@ -640,8 +641,9 @@ export default function HistoryPage({ embedded = false }: { embedded?: boolean }
   const sideInsets = useSideInsets();
   // Hidden second page of a folded pair: skip the reload (see usePageVisible).
   const visible = usePageVisible();
-  // What was last put on screen, so a refocus with unchanged data re-renders nothing.
-  const dataSigRef = useRef('');
+  // The stored list last put on screen (v2.1 P15: storage returns the same
+  // object while nothing changed), so an unchanged refocus rebuilds nothing.
+  const shownRef = useRef<Session[] | null>(null);
 
   // Tracks a pending frame-edit: live session snapshot + game index + whether the
   // modal already had unsaved edits, used to reopen the modal on return either way
@@ -714,13 +716,12 @@ export default function HistoryPage({ embedded = false }: { embedded?: boolean }
         // that's what made switching feel quick one time and slow the next.
         const [raw, settingsData] = await Promise.all([readSessions(), readSettings()]);
         if (!active) return;
-        raw.sort((a, b) => b.date.localeCompare(a.date));
-        const sig = JSON.stringify([raw, settingsData]);
-        if (sig !== dataSigRef.current) {
-          dataSigRef.current = sig;
-          setSessions(raw);
-          setSettings(settingsData);
+        if (raw !== shownRef.current) {
+          shownRef.current = raw;
+          // Copy first: storage's object is shared, never sorted in place.
+          setSessions([...raw].sort((a, b) => b.date.localeCompare(a.date)));
         }
+        setSettings(settingsData);
         // v2.1 P6: reset the season on a real focus only. This load also
         // re-runs on a data change (a Settings save, a Submit on the other
         // page), which used to snap a picked season back to the current one.
@@ -843,9 +844,8 @@ export default function HistoryPage({ embedded = false }: { embedded?: boolean }
         Alert.alert(`Could not ${what}`, 'The phone could not save the change (storage may be full). Nothing was changed.');
         return false;
       }
-      next.sort((a, b) => b.date.localeCompare(a.date));
-      dataSigRef.current = ''; // the next focus load always redraws from disk
-      setSessions(next);
+      shownRef.current = null; // the next focus load always redraws from disk
+      setSessions([...next].sort((a, b) => b.date.localeCompare(a.date)));
       void writeBackup();
       notifyDataChanged('history');
       return true;

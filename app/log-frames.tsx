@@ -1,5 +1,6 @@
 import { useState, useLayoutEffect, useEffect, useRef, useMemo } from 'react';
 import {
+  AppState,
   View,
   Text,
   TextInput,
@@ -775,12 +776,14 @@ function LogFramesBody() {
   }
 
   function updateFrameNote(fi: number, note: string) {
+    noteEditRef.current = true;
     setFrames((prev) =>
       prev.map((f, i) => (i === fi ? { ...f, note } : f))
     );
   }
 
   function updateThrowNote(fi: number, ti: number, note: string) {
+    noteEditRef.current = true;
     setFrames((prev) =>
       prev.map((f, i) => {
         if (i !== fi) return f;
@@ -809,6 +812,7 @@ function LogFramesBody() {
     // Mark the save BEFORE the await, so a swipe-back during the write can't
     // raise the discard confirm under a screen that is about to close.
     savedRef.current = true;
+    flushNoteWrite(); // a note typed just now is in the saved game before the hand-off
     try {
       await AsyncStorage.setItem(KEYS.FRAME_RESULT, JSON.stringify(result));
     } catch (e) {
@@ -831,6 +835,19 @@ function LogFramesBody() {
   // B2 cancel boundary is unchanged: a discard never writes KEYS.FRAME_RESULT,
   // so callers still infer "cancelled" from the key's absence.
   const savedRef = useRef(false);
+  // P20: see the S24 writer below.
+  const noteEditRef = useRef(false);
+  const noteWriteRef = useRef<{ write: () => void; timer: ReturnType<typeof setTimeout> } | null>(null);
+  function cancelNoteWrite() {
+    if (!noteWriteRef.current) return;
+    clearTimeout(noteWriteRef.current.timer);
+    noteWriteRef.current = null;
+  }
+  function flushNoteWrite() {
+    const waiting = noteWriteRef.current;
+    cancelNoteWrite();
+    waiting?.write();
+  }
   // Snapshot of the frames as the screen opened (lazy initial state: computed
   // once, on the first render, from the initial `frames`).
   const [initialFramesJson] = useState(() => framesKey(frames));
@@ -839,20 +856,47 @@ function LogFramesBody() {
   // S24 writer: every change while open is saved (small payload; AsyncStorage
   // writes are queued in order). Back to the frames the screen opened with =
   // nothing unsaved, so the entry for this game is cleared.
+  //
+  // v2.1 P20: a throw is saved at once; typing a note waits for a 300 ms pause
+  // (it used to write the whole game on every keystroke). The waiting write is
+  // sent early when the app leaves the foreground, on Done and on unmount, and
+  // dropped on Discard.
   useEffect(() => {
+    const noteOnly = noteEditRef.current;
+    noteEditRef.current = false;
     if (!fromLog || !gameId || !inProgressLoaded || savedRef.current) return;
+    cancelNoteWrite(); // whatever was waiting is older than this
     if (isDirty) {
-      void writeFramesInProgress({
-        source: 'log',
-        gameIndex: gameIdx,
-        gameId,
-        frames,
-        updatedAt: new Date().toISOString(),
-      });
+      const write = () => {
+        void writeFramesInProgress({
+          source: 'log',
+          gameIndex: gameIdx,
+          gameId,
+          frames,
+          updatedAt: new Date().toISOString(),
+        });
+      };
+      if (noteOnly) {
+        noteWriteRef.current = { write, timer: setTimeout(flushNoteWrite, 300) };
+      } else {
+        write();
+      }
     } else {
       void clearFramesInProgress(gameId);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [frames, isDirty, inProgressLoaded, fromLog, gameIdx, gameId]);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') flushNoteWrite();
+    });
+    return () => {
+      sub.remove();
+      flushNoteWrite();
+    };
+    // Once: both helpers only touch refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Nov 11 fix (SDK 58): Expo Router 58 ships its own usePreventRemove, where
   // prevention lives in router state. Re-dispatching `data.action` (the React
   // Navigation 7 pattern this was written against) is simply blocked again
@@ -880,6 +924,7 @@ function LogFramesBody() {
             // savedRef blocks the writer effect from re-saving it meanwhile.
             if (fromLog && gameId) {
               savedRef.current = true;
+              cancelNoteWrite();
               void clearFramesInProgress(gameId);
             }
             repeat();

@@ -1,5 +1,6 @@
 import { useState, useLayoutEffect, useRef, useEffect, useCallback } from 'react';
 import {
+  AppState,
   View,
   Keyboard,
   Text,
@@ -22,7 +23,7 @@ import PocketDiagnosticsTab, {
 } from '@/components/PocketDiagnosticsTab';
 import { type PatternsData, DEFAULT_PATTERNS } from '@/components/PatternsTab';
 import { readReferenceResult, writeReference } from '@/src/storage';
-import { writeBackup } from '@/src/backup';
+import { scheduleBackup } from '@/src/backup';
 import { onDataChanged, notifyDataChanged } from '@/src/dataEvents';
 import SegmentedControl from '@/components/v2/SegmentedControl';
 import EditableField from '@/components/v2/EditableField';
@@ -281,6 +282,10 @@ export default function ReferenceScreen() {
     if (source === 'restore') setDataTick(n => n + 1);
   }), []);
   const latestData = useRef<ReferenceData>(DEFAULT_DATA);
+  // v2.1 P17: the content as last loaded or sent to storage. Leaving a field
+  // without changing it saves nothing (it used to rewrite REFERENCE and the
+  // whole backup file, and make every page re-read). null = save regardless.
+  const savedJson = useRef<string | null>(null);
   const navigation = useNavigation();
 
   useLayoutEffect(() => {
@@ -327,7 +332,7 @@ export default function ReferenceScreen() {
             if (!active) return;
             if (ok) {
               stored = up.value;
-              void writeBackup();
+              scheduleBackup();
               notifyDataChanged('reference');
             }
           }
@@ -336,9 +341,11 @@ export default function ReferenceScreen() {
           const merged = mergeWithDefaults(stored);
           setData(merged);
           latestData.current = merged;
+          savedJson.current = JSON.stringify(merged);
         } else {
           setData(DEFAULT_DATA);
           latestData.current = DEFAULT_DATA;
+          savedJson.current = JSON.stringify(DEFAULT_DATA);
         }
         setLoaded(true);
         loadedOnceRef.current = true;
@@ -356,6 +363,8 @@ export default function ReferenceScreen() {
   }
 
   function save() {
+    const json = JSON.stringify(latestData.current);
+    if (json === savedJson.current) return;
     if (!readableRef.current) {
       if (!warnedRef.current) {
         warnedRef.current = true;
@@ -366,15 +375,33 @@ export default function ReferenceScreen() {
       }
       return;
     }
+    // Set before the write lands, so undoing an edit while it's in flight still
+    // counts as a change and is saved after it.
+    savedJson.current = json;
     void writeReference(latestData.current as unknown as Record<string, unknown>).then((ok) => {
       if (!ok) {
+        savedJson.current = null; // not on disk: the next blur tries again
         Alert.alert("Couldn't save Reference edits", 'The phone could not save the change (storage may be full).');
         return;
       }
-      void writeBackup();
+      scheduleBackup();
       notifyDataChanged('reference');
     });
   }
+
+  // v2.1 P17: text typed in a field that never blurred (app switched away, then
+  // killed by iOS) used to be lost -- save it on the way out.
+  const saveRef = useRef(save);
+  useEffect(() => {
+    saveRef.current = save;
+  });
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      // Never raise the "can't save" alert from the background.
+      if (state === 'background' && readableRef.current) saveRef.current();
+    });
+    return () => sub.remove();
+  }, []);
 
   // -------------------------------------------------------------------------
   // Typed field helpers (avoids computed-key TypeScript complexity)

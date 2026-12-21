@@ -539,7 +539,10 @@ export default function LogPage() {
 
   // Phase 31B: keep "start here" / the house default current after a save or
   // restore anywhere (display-only read).
-  useEffect(() => onDataChanged(() => {
+  // v2.1 P16: only for changes that touch sessions, and not our own Submit
+  // (it updates the history here directly).
+  useEffect(() => onDataChanged((source) => {
+    if (source !== 'history' && source !== 'restore') return;
     void readSessions().then((saved) => {
       setHistory(saved);
       defaultHouseRef.current = lastHouse(saved);
@@ -1015,6 +1018,9 @@ export default function LogPage() {
 
     submitIdRef.current = null;
     resetForm();
+    const nowSaved = [session, ...others];
+    setHistory(nowSaved);
+    defaultHouseRef.current = lastHouse(nowSaved);
     router.navigate('/(tabs)/stats');
     return true;
   }

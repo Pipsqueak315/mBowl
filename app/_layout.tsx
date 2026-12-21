@@ -16,7 +16,7 @@ import {
   isBallArray,
   KEYS,
 } from '../src/storage';
-import { writeBackup, restoreForFirstLaunch } from '../src/backup';
+import { scheduleBackup, restoreForFirstLaunch } from '../src/backup';
 import { notifyDataChanged } from '../src/dataEvents';
 import { scheduleCertReminder } from '../src/notifications';
 import type { Session, Ball } from '../src/types';
@@ -167,7 +167,8 @@ export default function RootLayout() {
     }
     initStorage().then((skipBackup) => {
       if (recovered) notifyDataChanged('restore');
-      if (!skipBackup) void writeBackup();
+      // v2.1 P13: the launch backup waits until the first screen has settled.
+      if (!skipBackup) setTimeout(scheduleBackup, 2000);
       void scheduleCertReminder();
     });
   }, []);

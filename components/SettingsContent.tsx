@@ -18,7 +18,7 @@ import * as Haptics from 'expo-haptics';
 import { haptic } from '@/src/haptics';
 import { readSettingsResult, writeSettings, readBallsResult, writeBalls, readSessionsResult } from '@/src/storage';
 import {
-  writeBackup,
+  scheduleBackup,
   restoreBackup,
   exportBackup,
   pickBackupFile,
@@ -266,7 +266,7 @@ export default function SettingsContent({ onClose }: Props) {
       return;
     }
     lastSavedSettings.current = updated;
-    void writeBackup();
+    scheduleBackup();
     notifyDataChanged('settings');
   }
 
@@ -284,7 +284,7 @@ export default function SettingsContent({ onClose }: Props) {
       return;
     }
     lastSavedBalls.current = updated;
-    void writeBackup();
+    scheduleBackup();
   }
 
   // A7: Restore from file… -- pick a backup .json, show what's in it, confirm.

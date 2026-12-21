@@ -91,6 +91,37 @@ async function readRaw(key: string): Promise<RawRead> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// v2.1 P15: parse cache. Every read still goes to AsyncStorage (so a Restore's
+// multiSet or a launch recovery can never be missed), but when the stored text
+// is unchanged the SAME parsed object comes back. Pages compare by identity
+// ("did anything change?") instead of re-stringifying everything.
+//
+// RULE: values from readX() / readXResult() are shared -- never mutate one
+// (copy before sort / push). Frozen in development so a slip throws there.
+// ---------------------------------------------------------------------------
+const parseCache = new Map<string, { raw: string; value: unknown }>();
+const CACHED_KEYS: ReadonlySet<string> = new Set([
+  KEYS.SESSIONS,
+  KEYS.BALLS,
+  KEYS.SETTINGS,
+  KEYS.REFERENCE,
+]);
+
+// Fallbacks for an unwritten / unreadable key: one shared object each, so a
+// refocus with nothing stored re-renders nothing. Same never-mutate rule.
+const NO_SESSIONS: Session[] = [];
+const NO_BALLS: Ball[] = [];
+const NO_REFERENCE: Record<string, unknown> = {};
+
+declare const __DEV__: boolean | undefined;
+
+function deepFreeze(v: unknown): void {
+  if (v === null || typeof v !== 'object' || Object.isFrozen(v)) return;
+  Object.freeze(v);
+  Object.values(v).forEach(deepFreeze);
+}
+
 async function readValidated<T>(
   key: string,
   isValid: (d: unknown) => d is T,
@@ -99,6 +130,10 @@ async function readValidated<T>(
   const rawRead = await readRaw(key);
   if (rawRead.status === 'missing') return { status: 'missing', value: fallback };
   if (rawRead.status === 'error') return { status: 'error', value: fallback };
+
+  const cached = parseCache.get(key);
+  // Only validated values are ever cached, and one key has one validator.
+  if (cached && cached.raw === rawRead.raw) return { status: 'ok', value: cached.value as T };
 
   let parsed: unknown;
   try {
@@ -110,6 +145,10 @@ async function readValidated<T>(
   if (!isValid(parsed)) {
     console.warn('[storage] invalid data shape for key:', key);
     return { status: 'invalid', value: fallback };
+  }
+  if (CACHED_KEYS.has(key)) {
+    if (typeof __DEV__ !== 'undefined' && __DEV__) deepFreeze(parsed);
+    parseCache.set(key, { raw: rawRead.raw, value: parsed });
   }
   return { status: 'ok', value: parsed };
 }
@@ -140,8 +179,19 @@ export async function revertSessionsCache(previous: Session[]): Promise<void> {
 // session that never reached disk (AsyncStorage 2.2.0 caches the value before
 // checking the file write, so it even showed in-app until the next launch).
 async function write(key: string, value: unknown): Promise<boolean> {
+  let json: string;
   try {
-    await AsyncStorage.setItem(key, JSON.stringify(value));
+    json = JSON.stringify(value);
+  } catch (e) {
+    console.error('[storage] could not serialize key:', key, e);
+    return false;
+  }
+  return writeRaw(key, json);
+}
+
+async function writeRaw(key: string, json: string): Promise<boolean> {
+  try {
+    await AsyncStorage.setItem(key, json);
     return true;
   } catch (e) {
     console.error('[storage] write failed for key:', key, e);
@@ -149,12 +199,29 @@ async function write(key: string, value: unknown): Promise<boolean> {
   }
 }
 
+/** v2.1 P19: primary then shadow, serialized once. Same order and result as before. */
+async function writeWithShadow(key: string, shadowKey: string, data: unknown): Promise<boolean> {
+  let json: string;
+  try {
+    json = JSON.stringify(data);
+  } catch (e) {
+    console.error('[storage] could not serialize key:', key, e);
+    return false;
+  }
+  // A failed primary means nothing was saved -- the shadow must not hold it.
+  if (!(await writeRaw(key, json))) return false;
+  if (!(await writeRaw(shadowKey, json))) {
+    console.warn('[storage] saved, but the shadow copy failed to write:', shadowKey);
+  }
+  return true;
+}
+
 /**
  * Full read state. Use this anywhere a `[]` would be acted on — seeding,
  * backing up, restoring, overwriting. See ReadStatus above.
  */
 export async function readSessionsResult(): Promise<ReadResult<Session[]>> {
-  return readValidated(KEYS.SESSIONS, isSessionArray, [] as Session[]);
+  return readValidated(KEYS.SESSIONS, isSessionArray, NO_SESSIONS);
 }
 
 // Step 5 + 6: validate on read, return [] on missing/invalid/error.
@@ -172,16 +239,11 @@ export async function readSessions(): Promise<Session[]> {
 // shadow is only read when the primary comes back empty at launch, and the
 // next successful write brings it level again.
 export async function writeSessions(data: Session[]): Promise<boolean> {
-  const primary = await write(KEYS.SESSIONS, data);
-  // A failed primary means nothing was saved -- the shadow must not hold it.
-  if (!primary) return false;
-  const shadow = await write(KEYS.SESSIONS_BACKUP, data);
-  if (primary && !shadow) console.warn('[storage] sessions saved, but the shadow copy failed to write');
-  return primary;
+  return writeWithShadow(KEYS.SESSIONS, KEYS.SESSIONS_BACKUP, data);
 }
 
 export async function readBallsResult(): Promise<ReadResult<Ball[]>> {
-  return readValidated(KEYS.BALLS, isBallArray, [] as Ball[]);
+  return readValidated(KEYS.BALLS, isBallArray, NO_BALLS);
 }
 
 // Step 6: safe default []
@@ -192,11 +254,7 @@ export async function readBalls(): Promise<Ball[]> {
 // Step 4: write to both primary and backup on every save (S22: same rule as
 // writeSessions -- true when the primary landed; a failed shadow is logged).
 export async function writeBalls(data: Ball[]): Promise<boolean> {
-  const primary = await write(KEYS.BALLS, data);
-  if (!primary) return false;
-  const shadow = await write(KEYS.BALLS_BACKUP, data);
-  if (primary && !shadow) console.warn('[storage] balls saved, but the shadow copy failed to write');
-  return primary;
+  return writeWithShadow(KEYS.BALLS, KEYS.BALLS_BACKUP, data);
 }
 
 // F5 (Nov 15): full read state for REFERENCE and SETTINGS. Neither has a shadow
@@ -204,7 +262,7 @@ export async function writeBalls(data: Ball[]): Promise<boolean> {
 // would erase the real blob for good. Anything that WRITES these keys must read
 // with the *Result variant first and refuse on 'invalid' / 'error'.
 export async function readReferenceResult(): Promise<ReadResult<Record<string, unknown>>> {
-  return readValidated(KEYS.REFERENCE, isPlainObject, {} as Record<string, unknown>);
+  return readValidated(KEYS.REFERENCE, isPlainObject, NO_REFERENCE);
 }
 
 const DEFAULT_SETTINGS: Settings = { seasonStart: null, seasonEnd: null };
@@ -214,7 +272,7 @@ function isSettingsLike(data: unknown): data is Settings {
 }
 
 export async function readSettingsResult(): Promise<ReadResult<Settings>> {
-  return readValidated(KEYS.SETTINGS, isSettingsLike, { ...DEFAULT_SETTINGS });
+  return readValidated(KEYS.SETTINGS, isSettingsLike, DEFAULT_SETTINGS);
 }
 
 // Step 6: safe default {} — display-only callers. Writers: readReferenceResult().
@@ -301,14 +359,27 @@ function isFramesInProgress(v: unknown): v is FramesInProgress {
   );
 }
 
+// v2.1 P20: everything on this key runs in call order. Clearing is a read, then
+// a remove; without the queue a write made in between could be removed by it.
+let framesQueue: Promise<unknown> = Promise.resolve();
+function inFramesQueue<T>(op: () => Promise<T>): Promise<T> {
+  const p = framesQueue.then(op, op);
+  framesQueue = p.catch(() => undefined);
+  return p;
+}
+
 /** The saved game in progress, or null (none, unreadable, or malformed). */
-export async function readFramesInProgress(): Promise<FramesInProgress | null> {
+export function readFramesInProgress(): Promise<FramesInProgress | null> {
+  return inFramesQueue(readFramesInProgressNow);
+}
+
+async function readFramesInProgressNow(): Promise<FramesInProgress | null> {
   const r = await readValidated(KEYS.FRAMES_IN_PROGRESS, isFramesInProgress, null as unknown as FramesInProgress);
   return r.status === 'ok' ? r.value : null;
 }
 
-export async function writeFramesInProgress(v: FramesInProgress): Promise<boolean> {
-  return write(KEYS.FRAMES_IN_PROGRESS, v);
+export function writeFramesInProgress(v: FramesInProgress): Promise<boolean> {
+  return inFramesQueue(() => write(KEYS.FRAMES_IN_PROGRESS, v));
 }
 
 /**
@@ -316,10 +387,14 @@ export async function writeFramesInProgress(v: FramesInProgress): Promise<boolea
  * that game (so finishing or opening one game never clears another's unsaved
  * frames). Without one, removes whatever is there (Submit, Discard draft).
  */
-export async function clearFramesInProgress(gameId?: string): Promise<void> {
+export function clearFramesInProgress(gameId?: string): Promise<void> {
+  return inFramesQueue(() => clearFramesInProgressNow(gameId));
+}
+
+async function clearFramesInProgressNow(gameId?: string): Promise<void> {
   try {
     if (gameId !== undefined) {
-      const cur = await readFramesInProgress();
+      const cur = await readFramesInProgressNow();
       if (cur && cur.gameId !== gameId) return;
     }
     await AsyncStorage.removeItem(KEYS.FRAMES_IN_PROGRESS);

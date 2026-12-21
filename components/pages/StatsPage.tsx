@@ -1,4 +1,4 @@
-import { useState, useLayoutEffect, useCallback, useMemo, useEffect, useRef, type ReactNode } from 'react';
+import { useState, useLayoutEffect, useCallback, useMemo, useEffect, type ReactNode } from 'react';
 import { PIN_ROWS } from '@/src/pinLayout';
 import {
   View,
@@ -10,6 +10,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { useNavigation, useFocusEffect } from 'expo-router/react-navigation';
+import { useIsFocused } from 'expo-router';
 import SettingsContent from '@/components/SettingsContent';
 import FilterHeader from '@/components/v2/FilterHeader';
 import SegmentedControl from '@/components/v2/SegmentedControl';
@@ -1166,7 +1167,7 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
   const [leaveSort, setLeaveSort] = useState<LeaveSort>('frequency');
   const navigation = useNavigation();
   const visible = usePageVisible();
-  const dataSigRef = useRef('');
+  const isFocused = useIsFocused();
   // Duo rail + status column live in the side safe areas (Nov 10 Duo check
   // F1/F2): pad the page by them, and size the charts to this page's width
   // (half the window when the open screen shows two pages).
@@ -1199,9 +1200,8 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
       let active = true;
       // Leaves sort, type filter, and season selection are all non-persistent —
       // reset each visit. The season default (current season) needs the loaded
-      // settings, so it is set after the read completes.
-      setLeaveSort('frequency');
-      setTypeFilter('all');
+      // settings, so all three are set together after the read (v2.1 P24: two
+      // of them used to change first, drawing an in-between view for a moment).
       (async () => {
         // Nov 10 polish: the spinner only shows on the very first load. On a
         // refocus the page stays up while storage is re-read, and the charts
@@ -1213,13 +1213,13 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
           readReference(),
         ]);
         if (active) {
-          const sig = JSON.stringify([sessionsData, settingsData, referenceData]);
-          if (sig !== dataSigRef.current) {
-            dataSigRef.current = sig;
-            setSessions(sessionsData);
-            setSettings(settingsData);
-            setReference(referenceData);
-          }
+          // v2.1 P15: storage returns the same objects while nothing changed,
+          // so these are no-ops on an ordinary refocus.
+          setSessions(sessionsData);
+          setSettings(settingsData);
+          setReference(referenceData);
+          setLeaveSort('frequency');
+          setTypeFilter('all');
           const cur = currentSeason(getSeasons(settingsData), todayISO());
           setSeasonSel(cur ? cur.id : ALL_TIME);
           setLoading(false);
@@ -1235,23 +1235,18 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
   // History edit / delete (or a Restore) never re-ran the focus load above and
   // Stats showed the old numbers. Re-read on a data change -- data only; the
   // filters stay where they are.
-  useEffect(() => onDataChanged(() => {
-    if (!visible) return; // a hidden page reloads when it's shown again
-    void (async () => {
-      const [sessionsData, settingsData, referenceData] = await Promise.all([
-        readSessions(),
-        readSettings(),
-        readReference(),
-      ]);
-      const sig = JSON.stringify([sessionsData, settingsData, referenceData]);
-      if (sig !== dataSigRef.current) {
-        dataSigRef.current = sig;
-        setSessions(sessionsData);
-        setSettings(settingsData);
-        setReference(referenceData);
-      }
-    })();
-  }), [visible]);
+  // v2.1 P16: up to four copies of this page are mounted. Only the one on screen
+  // re-reads; the others load on their next focus. And only what changed is read.
+  const onScreen = visible && isFocused;
+  useEffect(() => {
+    if (!onScreen) return;
+    return onDataChanged((source) => {
+      const all = source === 'restore';
+      if (all || source === 'history' || source === 'log') void readSessions().then(setSessions);
+      if (all || source === 'settings') void readSettings().then(setSettings);
+      if (all || source === 'reference') void readReference().then(setReference);
+    });
+  }, [onScreen]);
 
   const seasons = useMemo(() => getSeasons(settings), [settings]);
   // Season pills: most-recent season first (leftmost = the default selection),

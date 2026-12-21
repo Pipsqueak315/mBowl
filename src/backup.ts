@@ -12,13 +12,16 @@ import {
   isPlainObject,
   KEYS,
 } from './storage';
+import { AppState } from 'react-native';
 import { notifyDataChanged } from './dataEvents';
+import { createCoalescer } from './coalesce';
+import { keptName, keptCountFromName, contentsOf, wouldLoseSession, type BackupContents } from './backupNames';
 
 const BACKUP_FILENAME = 'mBowl-backup.json';
 
 // A5 (F1 + F6, Nov 15): copies of the backup file, kept in Documents/Backups
 // (visible in Files -> On My iPhone -> mBowl -> Backups).
-//   mBowl-kept-<stamp>.json  -- the file as it was right before an overwrite
+//   mBowl-kept-<stamp>-n<sessions>.json  -- the file as it was right before an overwrite
 //                               that would have dropped a session id (a delete,
 //                               a seeded phone, an imported older export).
 //   mBowl-daily-<day>.json   -- the file as it was before the first overwrite of
@@ -106,14 +109,17 @@ async function readJson(file: File): Promise<unknown> {
   }
 }
 
-/**
- * How many sessions the backup file on disk currently holds.
- * 0 when there is no file, it is unreadable, or it holds no sessions — i.e.
- * when there is nothing worth protecting from an overwrite.
- */
-function sessionCountOf(parsed: unknown): number {
-  if (!isPlainObject(parsed) || !Array.isArray(parsed.sessions)) return 0;
-  return parsed.sessions.length;
+// v2.1 P13: what the main file held after our last write, so the next write
+// doesn't parse the whole file again just for its ids. Trusted only while the
+// file's modification time AND size still match -- the Files app can replace it.
+let lastWritten: { mtime: number; size: number; contents: BackupContents } | null = null;
+
+async function mainFileContents(file: File): Promise<BackupContents> {
+  if (!file.exists) return { count: 0, ids: [] };
+  if (lastWritten && file.lastModified === lastWritten.mtime && file.size === lastWritten.size) {
+    return lastWritten.contents;
+  }
+  return contentsOf(await readJson(file));
 }
 
 /** Name of the kept copy with the most sessions (protected from pruning). */
@@ -122,21 +128,14 @@ async function largestKept(dir: Directory): Promise<string | undefined> {
   try {
     for (const e of dir.list()) {
       if (!(e instanceof File) || !e.name.startsWith(KEPT_PREFIX)) continue;
-      const n = sessionCountOf(await readJson(e));
+      // v2.1 P14: the count is in the name; only older copies are opened.
+      const n = keptCountFromName(e.name) ?? contentsOf(await readJson(e)).count;
       if (!best || n > best.n) best = { name: e.name, n };
     }
   } catch {
     // best effort
   }
   return best?.name;
-}
-
-/** Session ids in a parsed backup, as strings (ids are numbers or strings). */
-function sessionIdsOf(parsed: unknown): string[] {
-  if (!isPlainObject(parsed) || !Array.isArray(parsed.sessions)) return [];
-  return parsed.sessions
-    .filter(isPlainObject)
-    .map(s => String(s.id));
 }
 
 /**
@@ -147,10 +146,10 @@ function sessionIdsOf(parsed: unknown): string[] {
  */
 async function preserveBeforeOverwrite(
   file: File,
-  existing: unknown,
+  existing: BackupContents,
   liveIds: Set<string>,
 ): Promise<boolean> {
-  if (!file.exists || sessionCountOf(existing) === 0) return true;
+  if (!file.exists || existing.count === 0) return true;
   const now = new Date();
   let dir: Directory;
   try {
@@ -158,13 +157,12 @@ async function preserveBeforeOverwrite(
   } catch (e) {
     console.warn('[backup] could not open the Backups folder', e);
     // Only refuse when a kept copy was actually needed.
-    return !sessionIdsOf(existing).some(id => !liveIds.has(id));
+    return !wouldLoseSession(existing, liveIds);
   }
 
-  const wouldLose = sessionIdsOf(existing).some(id => !liveIds.has(id));
-  if (wouldLose) {
+  if (wouldLoseSession(existing, liveIds)) {
     try {
-      await file.copy(new File(dir, `${KEPT_PREFIX}${timeStamp(now)}.json`), { overwrite: true });
+      await file.copy(new File(dir, keptName(KEPT_PREFIX, timeStamp(now), existing.count)), { overwrite: true });
       prune(dir, KEPT_PREFIX, KEEP_KEPT, await largestKept(dir));
     } catch (e) {
       console.warn('[backup] kept copy failed -- leaving the old backup in place', e);
@@ -188,7 +186,26 @@ async function preserveBeforeOverwrite(
 // Write
 // ---------------------------------------------------------------------------
 
-export async function writeBackup(): Promise<void> {
+// v2.1 P13: one write at a time, and a burst of saves (goal typing, ball
+// toggles, Reference fields) becomes one file write about a second later.
+// Leaving the app writes a pending one right away -- iOS stops timers there.
+const backupJob = createCoalescer(writeBackupNow, 1000);
+
+/** After a save: refresh the backup file soon. Never blocks the caller. */
+export function scheduleBackup(): void {
+  backupJob.schedule();
+}
+
+/** Refresh the backup file now; resolves once a write that saw the latest data is done. */
+export function writeBackup(): Promise<void> {
+  return backupJob.run();
+}
+
+AppState.addEventListener('change', (state) => {
+  if (state === 'background' || state === 'inactive') void backupJob.flush();
+});
+
+async function writeBackupNow(): Promise<void> {
   try {
     const [sessionsRead, ballsRead, settingsRead, referenceRead] = await Promise.all([
       readSessionsResult(),
@@ -217,13 +234,13 @@ export async function writeBackup(): Promise<void> {
     }
 
     const file = backupFile();
-    const existing = file.exists ? await readJson(file) : undefined;
+    const existing = await mainFileContents(file);
 
     // Read says zero sessions and is trustworthy ('ok'/'missing'), but a
     // populated backup already exists. Keep the populated one: a stale backup
     // beats an empty one, and the only cost is that a deliberate delete-all
     // doesn't propagate to the file.
-    if (sessionsRead.value.length === 0 && sessionCountOf(existing) > 0) {
+    if (sessionsRead.value.length === 0 && existing.count > 0) {
       console.warn('[backup] skipped — refusing to overwrite a populated backup with zero sessions');
       return;
     }
@@ -242,9 +259,14 @@ export async function writeBackup(): Promise<void> {
 
     // SDK 58: File.write() is async. Await it so exportBackup() never shares a
     // half-written file and a failed write lands in the catch below.
-    await file.write(JSON.stringify(payload, null, 2));
-
-    console.log('[backup] written to', file.uri);
+    // v2.1 P13: compact JSON -- about a quarter of the pretty-printed size.
+    // Restore, backup-check and the pickers read either form.
+    lastWritten = null; // unknown until the write has landed
+    await file.write(JSON.stringify(payload));
+    const mtime = file.lastModified;
+    if (typeof mtime === 'number') {
+      lastWritten = { mtime, size: file.size, contents: contentsOf(payload) };
+    }
   } catch (e) {
     console.error('[backup] writeBackup failed', e);
   }
@@ -410,7 +432,8 @@ async function keepCurrentState(): Promise<boolean> {
       reference: parse(raw[KEYS.REFERENCE]),
     };
     const dir = backupsDir();
-    await new File(dir, `${KEPT_PREFIX}${timeStamp(new Date())}-before-restore.json`).write(JSON.stringify(payload, null, 2));
+    const name = keptName(KEPT_PREFIX, timeStamp(new Date()), contentsOf(payload).count, '-before-restore');
+    await new File(dir, name).write(JSON.stringify(payload));
     prune(dir, KEPT_PREFIX, KEEP_KEPT, await largestKept(dir));
     return true;
   } catch (e) {
@@ -427,6 +450,9 @@ const KEEP_FAILED: Result = {
 /** Restore from the in-app file (Documents/mBowl-backup.json). */
 export async function restoreBackup(): Promise<Result> {
   try {
+    // A save from the last second may still be waiting: let the file catch up
+    // first, and keep a write from running in the middle of the restore.
+    await backupJob.flush();
     let json: string;
     try {
       json = await backupFile().text();
@@ -475,6 +501,7 @@ export async function pickBackupFile(): Promise<{ json: string; name: string } |
 export async function restoreFromPickedJson(json: string): Promise<Result> {
   try {
     if (!checkPayload(json).ok) return restoreFromJson(json); // reports why, writes nothing
+    await backupJob.flush(); // no backup write in the middle of the restore
     if (!(await keepCurrentState())) return KEEP_FAILED;
     const result = await restoreFromJson(json);
     if (!result.success) return result;
@@ -551,13 +578,14 @@ export async function restoreForFirstLaunch(): Promise<{ restored: number; faile
 // Phase 31B: data health (last backup time) + CSV export
 // ---------------------------------------------------------------------------
 
-/** When the on-phone backup file was last written (its exportedAt), or null. */
+/** When the on-phone backup file was last written, or null (v2.1 P18: from the
+ *  file's own modification time -- it used to parse the whole file for this). */
 export async function lastBackupAt(): Promise<string | null> {
   try {
     const file = backupFile();
     if (!file.exists) return null;
-    const parsed = JSON.parse(await file.text());
-    return typeof parsed?.exportedAt === 'string' ? parsed.exportedAt : null;
+    const mtime = file.lastModified;
+    return typeof mtime === 'number' && mtime > 0 ? new Date(mtime).toISOString() : null;
   } catch {
     return null;
   }
