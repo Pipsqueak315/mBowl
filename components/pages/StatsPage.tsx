@@ -19,7 +19,22 @@ import { useLayoutClass } from '@/src/v2/layout';
 import { LineChart } from 'react-native-chart-kit';
 import { readSessions, readSettings, readReference } from '@/src/storage';
 import { onDataChanged } from '@/src/dataEvents';
-import type { Session, Settings, ThrowEntry } from '@/src/types';
+import type { Session, Settings } from '@/src/types';
+import {
+  calcMetrics,
+  calcAdvancedStats,
+  computeSeasonMetrics,
+  buildSeriesData,
+  buildGameData,
+  buildHistogram,
+  buildBallStats,
+  buildGameByGameStats,
+  type AdvancedStats,
+  type BallStat,
+  type GamePositionStat,
+  type HistBucket,
+  type MetricKey,
+} from '@/src/stats';
 import HeaderIconButton from '@/components/v2/HeaderIconButton';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { computeLeaveStats } from '@/src/leaveUtils';
@@ -53,26 +68,6 @@ import {
 import type { DrillCounts } from '@/src/types';
 
 // --- Types ---
-interface FrameStats {
-  strikeRate: number;
-  spareRate: number;
-  opensPerGame: number;
-}
-
-interface Metrics {
-  avg: number;
-  highGame: number;
-  highSeries: number;
-  frameStats: FrameStats | null;
-  gameCount: number;
-  sessionCount: number;
-}
-
-interface ChartPoint {
-  labels: string[];
-  data: number[];
-}
-
 interface LeaveEntry {
   pins: number[];
   name: string;
@@ -80,17 +75,6 @@ interface LeaveEntry {
   converted: number;
   conversionPct: number;
   isSplit: boolean;
-}
-
-interface BallStat {
-  ball: string;
-  count: number;
-  avg: number;
-}
-
-interface HistBucket {
-  label: string;
-  count: number;
 }
 
 // --- Chart Config (defined outside component — stable reference) ---
@@ -196,11 +180,6 @@ function avgColor(avg: number): string {
   return '#FF453A';
 }
 
-function formatDateLabel(date: string): string {
-  const p = date.split('-');
-  return parseInt(p[1]) + '/' + parseInt(p[2]);
-}
-
 // Local today as YYYY-MM-DD, for resolving the current season.
 function todayISO(): string {
   const d = new Date();
@@ -208,317 +187,6 @@ function todayISO(): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
-}
-
-// Series total for a session with exactly three scored games, else null.
-// Shared by High Series and the Series Trend chart so both use one rule.
-const SERIES_GAMES = 3;
-function threeGameSeriesTotal(s: Session): number | null {
-  const scored = s.games.filter(g => g.score != null);
-  if (scored.length !== SERIES_GAMES) return null;
-  return scored.reduce((sum, g) => sum + (g.score as number), 0);
-}
-
-function calcMetrics(sessions: Session[]): Metrics | null {
-  if (sessions.length === 0) return null;
-
-  const allGames = sessions.flatMap(s => s.games.filter(g => g.score != null));
-  if (allGames.length === 0) return null;
-
-  const scores = allGames.map(g => g.score as number);
-  const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
-  const highGame = Math.max(...scores);
-
-  // High Series counts standard 3-game series only (Phase 24 Part 6b) — an
-  // 8-game tournament block is not a series and would dwarf every league night.
-  let highSeries = 0;
-  for (const s of sessions) {
-    const total = threeGameSeriesTotal(s);
-    if (total != null && total > highSeries) highSeries = total;
-  }
-
-  const gamesWithFrames = allGames.filter(
-    g => Array.isArray(g.frames) && g.frames.length > 0,
-  );
-
-  let frameStats: FrameStats | null = null;
-  if (gamesWithFrames.length > 0) {
-    let totalFrames = 0, strikes = 0, spareOpps = 0, spares = 0, opens = 0;
-    for (const g of gamesWithFrames) {
-      const scoringFrames = g.frames!.slice(0, 9);
-      for (const f of scoringFrames) {
-        totalFrames++;
-        if (f.throws[0] === 'X') {
-          strikes++;
-        } else {
-          spareOpps++;
-          if (f.throws[1] === '/') spares++;
-          else opens++;
-        }
-      }
-    }
-    frameStats = {
-      strikeRate: totalFrames > 0 ? (strikes / totalFrames) * 100 : 0,
-      spareRate: spareOpps > 0 ? (spares / spareOpps) * 100 : 0,
-      opensPerGame: gamesWithFrames.length > 0 ? opens / gamesWithFrames.length : 0,
-    };
-  }
-
-  return { avg, highGame, highSeries, frameStats, gameCount: allGames.length, sessionCount: sessions.length };
-}
-
-// Build series-per-session data (one point per 3-game session, chronological).
-// Non-3-game sessions are excluded (Phase 24 Part 6b), same rule as High Series.
-function buildSeriesData(sessions: Session[]): ChartPoint | null {
-  const sorted = [...sessions].sort((a, b) => a.date.localeCompare(b.date));
-  const labels: string[] = [];
-  const data: number[] = [];
-
-  for (const s of sorted) {
-    const total = threeGameSeriesTotal(s);
-    if (total != null && total > 0) {
-      // Show date label every 3rd plotted point so labels don't crowd
-      labels.push(data.length % 3 === 0 ? formatDateLabel(s.date) : '');
-      data.push(total);
-    }
-  }
-
-  if (data.length < 2) return null;
-  return { labels, data };
-}
-
-// Build game-by-game data (every individual game in chronological order)
-function buildGameData(sessions: Session[]): ChartPoint | null {
-  const sorted = [...sessions].sort((a, b) => a.date.localeCompare(b.date));
-  const data: number[] = [];
-  const labels: string[] = [];
-
-  for (const s of sorted) {
-    s.games.filter(g => g.score != null).forEach(g => {
-      data.push(g.score as number);
-      labels.push('');
-    });
-  }
-
-  if (data.length < 2) return null;
-  return { labels, data };
-}
-
-// --- Score Distribution ---
-const HIST_BUCKETS: { label: string; min: number; max: number }[] = [
-  { label: '100–119', min: 100, max: 119 },
-  { label: '120–139', min: 120, max: 139 },
-  { label: '140–159', min: 140, max: 159 },
-  { label: '160–179', min: 160, max: 179 },
-  { label: '180–199', min: 180, max: 199 },
-  { label: '200–219', min: 200, max: 219 },
-  { label: '220–239', min: 220, max: 239 },
-  { label: '240–259', min: 240, max: 259 },
-  { label: '260–279', min: 260, max: 279 },
-  { label: '280–300', min: 280, max: 300 },
-];
-
-function buildHistogram(sessions: Session[]): HistBucket[] {
-  const counts = HIST_BUCKETS.map(b => ({ label: b.label, min: b.min, max: b.max, count: 0 }));
-  for (const s of sessions) {
-    for (const g of s.games) {
-      if (g.score == null) continue;
-      const score = g.score as number;
-      const bucket = counts.find(b => score >= b.min && score <= b.max);
-      if (bucket) bucket.count++;
-    }
-  }
-  return counts.map(({ label, count }) => ({ label, count }));
-}
-
-// --- Per-Ball Performance ---
-function buildBallStats(sessions: Session[]): BallStat[] {
-  const ballMap: Record<string, { sum: number; count: number }> = {};
-  for (const s of sessions) {
-    for (const g of s.games) {
-      if (g.score == null || !g.ball) continue;
-      const ball = g.ball as string;
-      if (!ballMap[ball]) ballMap[ball] = { sum: 0, count: 0 };
-      ballMap[ball].sum += g.score as number;
-      ballMap[ball].count++;
-    }
-  }
-  return Object.entries(ballMap)
-    .map(([ball, { sum, count }]) => ({ ball, count, avg: sum / count }))
-    .sort((a, b) => b.avg - a.avg);
-}
-
-// --- Game-by-Game Performance ---
-// Games 1–3 stay as individual rows; games 4 and beyond collapse into one
-// "Game 4+" bucket (aggregate average, combined count). key 4 == the bucket.
-interface GamePositionStat {
-  key: number;
-  label: string;
-  avg: number;
-  count: number;
-}
-
-function buildGameByGameStats(sessions: Session[]): GamePositionStat[] {
-  const map: Record<number, { sum: number; count: number }> = {};
-  for (const s of sessions) {
-    for (const g of s.games) {
-      if (g.score == null) continue;
-      const key = g.game >= 4 ? 4 : g.game;
-      if (!map[key]) map[key] = { sum: 0, count: 0 };
-      map[key].sum += g.score as number;
-      map[key].count++;
-    }
-  }
-  return Object.entries(map)
-    .map(([k, { sum, count }]) => {
-      const key = parseInt(k, 10);
-      return { key, label: key >= 4 ? 'Game 4+' : `Game ${key}`, avg: sum / count, count };
-    })
-    .sort((a, b) => a.key - b.key);
-}
-
-// --- Advanced frame-derived stats (all read-time, no persistence) ---
-interface AdvancedStats {
-  firstBallAvg: number | null;   // mean pins on throw 1 across frames with throw data
-  bounceBackPct: number | null;  // of frames after an open, % that scored a mark
-  doublesPct: number | null;     // of strike balls with a successor, % followed by a strike
-  cleanGames: number;            // games with zero open frames (N)
-  gamesWithFrames: number;       // games that have frame data (M)
-}
-
-// Pins knocked down on the first throw of a frame, or null if unreadable.
-// '—' (em dash, U+2014) is the gutter/miss token used throughout the app and by
-// the scorer (log-frames.tsx pinsForThrow) — it must count as 0, not be skipped.
-function firstBallPins(t: string): number | null {
-  if (t === 'X') return 10;
-  if (t === '—' || t === '-') return 0;
-  const n = parseInt(t, 10);
-  return isNaN(n) ? null : n;
-}
-
-const frameIsStrike = (f: ThrowEntry): boolean => f.throws[0] === 'X';
-const frameIsSpare = (f: ThrowEntry): boolean => f.throws[1] === '/';
-const frameIsMark = (f: ThrowEntry): boolean => frameIsStrike(f) || frameIsSpare(f);
-// A completed non-mark frame: first ball not a strike, second ball present and
-// not a spare. Works for the 10th frame too ('9','-' is open; '9','/' is not).
-const frameIsOpen = (f: ThrowEntry): boolean =>
-  f.throws[0] !== 'X' && f.throws[1] != null && f.throws[1] !== '/';
-
-function calcAdvancedStats(sessions: Session[]): AdvancedStats {
-  let firstBallTotal = 0, firstBallCount = 0;
-  let bounceOpp = 0, bounceHit = 0;
-  let doubleOpp = 0, doubleHit = 0;
-  let cleanGames = 0, gamesWithFrames = 0;
-
-  for (const s of sessions) {
-    for (const g of s.games) {
-      if (!Array.isArray(g.frames) || g.frames.length === 0) continue;
-      const frames = g.frames;
-      gamesWithFrames++;
-
-      // First ball average — every frame's first throw, including the 10th.
-      for (const f of frames) {
-        if (!f || !Array.isArray(f.throws) || f.throws.length === 0) continue;
-        const pins = firstBallPins(f.throws[0]);
-        if (pins != null) { firstBallTotal += pins; firstBallCount++; }
-      }
-
-      // Clean game — no open frame anywhere in the game.
-      let hasOpen = false;
-      for (const f of frames) {
-        if (f && frameIsOpen(f)) { hasOpen = true; break; }
-      }
-      if (!hasOpen) cleanGames++;
-
-      // Bounce-back — frame following an open frame that scored a mark.
-      // Anchors are frames 1–9 (they must have a following frame in the game);
-      // pairs never cross the game boundary.
-      for (let i = 0; i < frames.length - 1 && i < 9; i++) {
-        const f = frames[i];
-        const next = frames[i + 1];
-        if (!f || !next) continue;
-        if (frameIsOpen(f)) {
-          bounceOpp++;
-          if (frameIsMark(next)) bounceHit++;
-        }
-      }
-
-      // Doubles — consecutive strikes across the game's flat ball sequence.
-      // Building the sequence (not comparing frame[i]/frame[i+1]) is what makes
-      // the 10th frame's multiple strikes count correctly (X X X → two doubles),
-      // while a strike with no successor ball is never counted.
-      const balls: string[] = [];
-      for (let i = 0; i < frames.length && i < 9; i++) {
-        const t = frames[i]?.throws ?? [];
-        if (t[0] === 'X') {
-          balls.push('X');
-        } else {
-          if (t[0] != null) balls.push(t[0]);
-          if (t[1] != null) balls.push(t[1]);
-        }
-      }
-      if (frames[9] && Array.isArray(frames[9].throws)) {
-        for (const t of frames[9].throws.slice(0, 3)) balls.push(t);
-      }
-      for (let k = 0; k < balls.length - 1; k++) {
-        if (balls[k] === 'X') {
-          doubleOpp++;
-          if (balls[k + 1] === 'X') doubleHit++;
-        }
-      }
-    }
-  }
-
-  return {
-    firstBallAvg: firstBallCount > 0 ? firstBallTotal / firstBallCount : null,
-    bounceBackPct: bounceOpp > 0 ? (bounceHit / bounceOpp) * 100 : null,
-    doublesPct: doubleOpp > 0 ? (doubleHit / doubleOpp) * 100 : null,
-    cleanGames,
-    gamesWithFrames,
-  };
-}
-
-// --- Season comparison (Phase 24 Part 3) ---
-// One aggregate over a filtered session set, reusing the existing metric
-// functions verbatim — no new metric logic. `gamesWithFrames` / `totalGames`
-// drive both the coverage readout and the sample-size delta gate.
-interface SeasonMetricSet {
-  avg: number | null;
-  firstBallAvg: number | null;
-  strikePct: number | null;
-  doublesPct: number | null;
-  cleanPct: number | null;
-  sparePct: number | null;
-  makeablePct: number | null;
-  opensPerGame: number | null;
-  bounceBackPct: number | null;
-  gamesWithFrames: number;
-  totalGames: number;
-}
-
-type MetricKey = Exclude<keyof SeasonMetricSet, 'gamesWithFrames' | 'totalGames'>;
-
-function computeSeasonMetrics(sessions: Session[]): SeasonMetricSet {
-  const m = calcMetrics(sessions);
-  const adv = calcAdvancedStats(sessions);
-  const leaves = computeLeaveStats(sessions) as { makeableSparePct: number | null };
-  const totalGames = sessions.reduce(
-    (n, s) => n + s.games.filter(g => g.score != null).length,
-    0,
-  );
-  return {
-    avg: m ? m.avg : null,
-    firstBallAvg: adv.firstBallAvg,
-    strikePct: m?.frameStats ? m.frameStats.strikeRate : null,
-    doublesPct: adv.doublesPct,
-    cleanPct: adv.gamesWithFrames > 0 ? (adv.cleanGames / adv.gamesWithFrames) * 100 : null,
-    sparePct: m?.frameStats ? m.frameStats.spareRate : null,
-    makeablePct: leaves.makeableSparePct,
-    opensPerGame: m?.frameStats ? m.frameStats.opensPerGame : null,
-    bounceBackPct: adv.bounceBackPct,
-    gamesWithFrames: adv.gamesWithFrames,
-    totalGames,
-  };
 }
 
 // `frame: true` rows are frame/pin-derived — their delta is suppressed unless
@@ -603,6 +271,8 @@ const LEAVE_SORTS = [
   { key: 'conv', label: 'Conv %' },
 ] as const;
 type LeaveSort = (typeof LEAVE_SORTS)[number]['key'];
+const LEAVES_FIRST = 6;
+const LEAVES_PAGE = 20;
 
 // Compact 4-across grid cell. White '300' value by default; pass `color` to
 // colour-code a value (weight bumps to '400' for legibility). `value == null`
@@ -1163,7 +833,9 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
   // Phase 30A: Reference (Pocket Diagnostics cards) for Leave -> fix. Display only.
   const [reference, setReference] = useState<Record<string, unknown>>({});
   const [loading, setLoading] = useState(true);
-  const [showAllLeaves, setShowAllLeaves] = useState(false);
+  // v2.1 P25: how many leaves are listed. "Show more" adds a page at a time; a
+  // filter change starts over, a data reload doesn't.
+  const [leavesShown, setLeavesShown] = useState(LEAVES_FIRST);
   const [leaveSort, setLeaveSort] = useState<LeaveSort>('frequency');
   const navigation = useNavigation();
   const visible = usePageVisible();
@@ -1220,6 +892,7 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
           setReference(referenceData);
           setLeaveSort('frequency');
           setTypeFilter('all');
+          setLeavesShown(LEAVES_FIRST);
           const cur = currentSeason(getSeasons(settingsData), todayISO());
           setSeasonSel(cur ? cur.id : ALL_TIME);
           setLoading(false);
@@ -1446,8 +1119,6 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
     return { text: `${diff.toFixed(1)} vs target`, color: '#FF453A' };
   }, [metrics, settings.targetAverage]);
 
-  useEffect(() => { setShowAllLeaves(false); }, [filtered]);
-
   const emptyTitle =
     // v2.1 P11: lower-case type mid-sentence ("No league sessions")
     typeFilter === 'all' ? 'No sessions yet' : `No ${TYPE_FULL_LABEL[typeFilter].toLowerCase()} sessions`;
@@ -1470,9 +1141,15 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
         <FilterHeader
           seasonOptions={seasonPills}
           season={seasonSel}
-          onSeasonChange={setSeasonSel}
+          onSeasonChange={(s) => {
+            setLeavesShown(LEAVES_FIRST);
+            setSeasonSel(s);
+          }}
           type={typeFilter}
-          onTypeChange={setTypeFilter}
+          onTypeChange={(t) => {
+            setLeavesShown(LEAVES_FIRST);
+            setTypeFilter(t);
+          }}
         />
 
         {loading ? (
@@ -1643,6 +1320,8 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
                   chartConfig={CHART_CONFIG}
                   bezier
                   withInnerLines
+                  withVerticalLines={false}
+                  withDots={seriesChartPoint.data.length <= 30}
                   withOuterLines={false}
                   style={styles.chart}
                 />
@@ -1706,6 +1385,7 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
                   bezier
                   withDots={false}
                   withInnerLines
+                  withVerticalLines={false}
                   withOuterLines={false}
                   withVerticalLabels={false}
                   style={styles.chart}
@@ -1795,17 +1475,21 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
                     accessibilityLabel="Sort leaves"
                   />
                 </View>
-                {(showAllLeaves ? sortedLeaves : sortedLeaves.slice(0, 6)).map((leave, i) => (
+                {sortedLeaves.slice(0, leavesShown).map((leave, i) => (
                   <LeaveRow key={leave.pins.join('-')} leave={leave} showBorder={i > 0} />
                 ))}
-                {sortedLeaves.length > 6 && (
+                {sortedLeaves.length > LEAVES_FIRST && (
                   <TouchableOpacity activeOpacity={0.6}
-                    onPress={() => setShowAllLeaves(v => !v)}
+                    onPress={() =>
+                      setLeavesShown(n => (n >= sortedLeaves.length ? LEAVES_FIRST : n + LEAVES_PAGE))
+                    }
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     style={styles.showAllRow}
                   >
                     <Text style={styles.allLeavesToggle}>
-                      {showAllLeaves ? 'Show less' : `Show all (${sortedLeaves.length})`}
+                      {leavesShown >= sortedLeaves.length
+                        ? 'Show less'
+                        : `Show more (${sortedLeaves.length - leavesShown} left)`}
                     </Text>
                   </TouchableOpacity>
                 )}
@@ -2096,7 +1780,7 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontVariant: ['tabular-nums'],
   },
-  leakNote: { color: '#48484A', fontSize: 11, lineHeight: 15, marginTop: 8 },
+  leakNote: { color: '#8E8E93', fontSize: 11, lineHeight: 15, marginTop: 8 },
   recipeHeader: { marginTop: 12 },
   fixRow: { paddingVertical: 10, gap: 4 },
   fixHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 },

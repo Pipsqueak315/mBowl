@@ -7,8 +7,10 @@
 //   4b. insights — 190 recipe, Leave -> fix, Tilt cost (real src/recipe.ts, leaveFixes.ts, tiltCost.ts)
 //   4c. reference — Reference v2 content + the one-time v1 -> v2 upgrade (real src/referenceUpgrade.ts)
 //   4d. plumbing — storage cache, backup file, kept copies, restore (real src/storage.ts, backup.ts on an in-memory phone)
+//   4e. scoring — the scorer (real src/scoring.ts)
+//   4f. stats   — Stats math + the 10-frame rule (real src/stats.ts, frames.ts)
 //   5. rules    — CLAUDE.md rules that a grep can enforce
-//   6. stats    — Phase 24 harness on the 18 seeds (stats.tsx metric COPY; see its header)
+//   6. stats    — Phase 24 harness on the 18 seeds (real src/stats.ts)
 //
 // Exit code 0 = everything passed. CI (ci.yml) and the /ship skill run this.
 // Flags: --skip-tsc (when a hook already ran it).
@@ -30,7 +32,7 @@ if (!skipTsc) {
     args: existsSync(tsc) ? [tsc, '--noEmit', '-p', ROOT] : null,
   });
 }
-for (const name of ['leaves', 'seasons', 'goals', 'insights', 'reference', 'extras', 'plumbing', 'rules']) {
+for (const name of ['leaves', 'seasons', 'goals', 'insights', 'reference', 'extras', 'plumbing', 'scoring', 'stats', 'rules']) {
   steps.push({
     name,
     cmd: process.execPath,
@@ -40,7 +42,7 @@ for (const name of ['leaves', 'seasons', 'goals', 'insights', 'reference', 'extr
 steps.push({
   name: 'stats (seeds)',
   cmd: process.execPath,
-  args: [...NODE_FLAGS, 'scripts/phase24-verify.mjs', '--expect', '18,0,0', '--seeds'],
+  args: [...NODE_FLAGS, '--import', './scripts/checks/register.mjs', 'scripts/phase24-verify.mjs', '--expect', '18,0,0', '--seeds'],
 });
 
 let failed = 0;

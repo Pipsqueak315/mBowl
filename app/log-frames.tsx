@@ -29,6 +29,19 @@ import type { MissTag } from '@/src/types';
 import SegmentedControl from '@/components/v2/SegmentedControl';
 import Scorecard from '@/components/v2/Scorecard';
 import Keypad from '@/components/v2/Keypad';
+import {
+  isFrameComplete,
+  calculateScores,
+  calculateMaxScore,
+  getStrikeStreak,
+  getAvailableChips,
+  getPinDeckProps,
+  framesKey,
+  dropTagIfNoFirstBall,
+  emptyFrames,
+  throwEntriesToFrameData,
+  firstIncompleteFrame,
+} from '@/src/scoring';
 import { useLayoutClass } from '@/src/v2/layout';
 import { useSideInsets } from '@/src/v2/page';
 import SplitPages from '@/components/v2/SplitPages';
@@ -39,7 +52,6 @@ import { color } from '@/src/v2/theme';
 // Types
 // ---------------------------------------------------------------------------
 
-type ThrowVal = string; // 'X' | '/' | '—' | '0'-'9'
 // FrameData is imported from @/src/types
 type Mode = 'post' | 'live';
 type InputMode = 'pins' | 'quick';
@@ -59,259 +71,6 @@ const INPUT_SEGMENTS = [
 // Window heights below this get the compact layout (26.5). The Duo cover screen
 // is 678pt; a standard 6.1" iPhone is 844pt.
 const COMPACT_HEIGHT = 760;
-const ALL_UP: boolean[] = Array(10).fill(true);
-
-// ---------------------------------------------------------------------------
-// Score calculation
-// ---------------------------------------------------------------------------
-
-function pinVal(t: ThrowVal, prevPins: number): number {
-  if (t === 'X') return 10;
-  if (t === '/') return 10 - prevPins;
-  if (t === '—') return 0;
-  return parseInt(t, 10) || 0;
-}
-
-function framesToPins(frames: FrameData[]): number[] {
-  const pins: number[] = [];
-  for (const f of frames) {
-    for (const t of f.throws) {
-      pins.push(pinVal(t, pins[pins.length - 1] ?? 0));
-    }
-  }
-  return pins;
-}
-
-function isFrameComplete(frames: FrameData[], fi: number): boolean {
-  const throws = frames[fi].throws;
-  if (throws.length === 0) return false;
-  if (fi < 9) return throws[0] === 'X' || throws.length >= 2;
-  if (throws.length < 2) return false;
-  if (throws[0] !== 'X' && throws[1] !== '/') return true;
-  return throws.length >= 3;
-}
-
-function calculateScores(frames: FrameData[]): (number | null)[] {
-  const pins = framesToPins(frames);
-  const raw: (number | null)[] = [];
-  let pi = 0;
-
-  for (let fi = 0; fi < 10; fi++) {
-    const { throws } = frames[fi];
-    if (throws.length === 0) { raw.push(null); continue; }
-
-    if (fi === 9) {
-      if (isFrameComplete(frames, 9)) {
-        let s = 0;
-        for (let j = 0; j < throws.length; j++) s += pins[pi + j] ?? 0;
-        raw.push(s);
-      } else { raw.push(null); }
-      pi += throws.length;
-    } else if (throws[0] === 'X') {
-      const b1 = pins[pi + 1], b2 = pins[pi + 2];
-      raw.push(b1 !== undefined && b2 !== undefined ? 10 + b1 + b2 : null);
-      pi += 1;
-    } else if (throws.length >= 2 && throws[1] === '/') {
-      const bonus = pins[pi + 2];
-      raw.push(bonus !== undefined ? 10 + bonus : null);
-      pi += 2;
-    } else if (throws.length >= 2) {
-      raw.push(pins[pi] + pins[pi + 1]);
-      pi += 2;
-    } else {
-      raw.push(null);
-      pi += throws.length;
-    }
-  }
-
-  const cum: (number | null)[] = [];
-  let running = 0, blocked = false;
-  for (let i = 0; i < 10; i++) {
-    if (blocked || raw[i] === null) { blocked = true; cum.push(null); }
-    else { running += raw[i]!; cum.push(running); }
-  }
-  return cum;
-}
-
-// ---------------------------------------------------------------------------
-// Max score calculation
-// ---------------------------------------------------------------------------
-
-// Fill every remaining throw with the best possible result.
-// Frames 1–9: unfilled throw 1 → strike; partial frame → spare.
-// 10th frame: fill remaining slots with strikes (or spare where applicable).
-function buildMaxFrames(frames: FrameData[]): FrameData[] {
-  return frames.map((f, fi) => {
-    const throws = f.throws;
-    if (fi < 9) {
-      if (throws.length === 0) return { ...f, throws: ['X'] };
-      if (throws.length === 1 && throws[0] !== 'X') return { ...f, throws: [...throws, '/'] };
-      return f;
-    }
-    // 10th frame
-    if (throws.length === 0) return { ...f, throws: ['X', 'X', 'X'] };
-    if (throws.length === 1) {
-      if (throws[0] === 'X') return { ...f, throws: ['X', 'X', 'X'] };
-      return { ...f, throws: [...throws, '/', 'X'] };
-    }
-    if (throws.length === 2) {
-      const [t1, t2] = throws;
-      if (t1 === 'X' && t2 === 'X') return { ...f, throws: [...throws, 'X'] };
-      if (t1 === 'X') return { ...f, throws: [...throws, '/'] }; // spare remaining pins
-      if (t2 === '/') return { ...f, throws: [...throws, 'X'] };
-      return f; // open frame in 10th — no bonus ball earned
-    }
-    return f; // 3 throws = complete
-  });
-}
-
-function calculateMaxScore(frames: FrameData[]): number {
-  const filled = buildMaxFrames(frames);
-  const s = calculateScores(filled);
-  return s[9] ?? 0;
-}
-
-// ---------------------------------------------------------------------------
-// Strike streak
-// ---------------------------------------------------------------------------
-
-// Count consecutive 'X' throws ending at the most recently thrown ball.
-// Walk frames backward from the last frame that has any throws; an empty
-// (skipped) frame is a gap that ends the streak, as does any non-strike
-// throw. The 10th frame's multiple strikes each count.
-function getStrikeStreak(frames: FrameData[]): number {
-  let lastPlayed = -1;
-  for (let fi = 9; fi >= 0; fi--) {
-    if (frames[fi].throws.length > 0) { lastPlayed = fi; break; }
-  }
-  if (lastPlayed === -1) return 0;
-
-  let streak = 0;
-  for (let fi = lastPlayed; fi >= 0; fi--) {
-    const throws = frames[fi].throws;
-    if (throws.length === 0) break; // skipped frame → gap → streak ends
-    let broke = false;
-    for (let ti = throws.length - 1; ti >= 0; ti--) {
-      if (throws[ti] === 'X') streak++;
-      else { broke = true; break; }
-    }
-    if (broke) break;
-  }
-  return streak;
-}
-
-// ---------------------------------------------------------------------------
-// Chip availability
-// ---------------------------------------------------------------------------
-
-// Count chips for a 2nd/3rd ball at a partial rack: only counts strictly below
-// the pins left are valid — clearing them all is a spare, entered via '/'.
-function countChipsBelow(pinsLeft: number): string[] {
-  const avail: string[] = ['/', '—'];
-  for (let i = 0; i < pinsLeft; i++) avail.push(String(i));
-  return avail;
-}
-
-function getAvailableChips(frames: FrameData[], fi: number): Set<string> {
-  // A complete frame takes no further throws — 10th included.
-  if (isFrameComplete(frames, fi)) return new Set();
-
-  const { throws } = frames[fi];
-  const ti = throws.length;
-  const is10th = fi === 9;
-
-  if (!is10th) {
-    if (ti === 0) return new Set(['X', '—', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
-    const t1Pins = throws[0] === '—' ? 0 : parseInt(throws[0], 10);
-    return new Set(countChipsBelow(10 - t1Pins));
-  }
-
-  if (ti === 0) return new Set(['X', '—', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
-  if (ti === 1) {
-    const t1 = throws[0];
-    if (t1 === 'X') return new Set(['X', '—', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
-    const t1Pins = t1 === '—' ? 0 : parseInt(t1, 10);
-    return new Set(countChipsBelow(10 - t1Pins));
-  }
-  const t1 = throws[0], t2 = throws[1];
-  if (t1 === 'X' && t2 === 'X') return new Set(['X', '—', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
-  if (t1 === 'X') {
-    const t2Pins = t2 === '—' ? 0 : parseInt(t2, 10);
-    return new Set(countChipsBelow(10 - t2Pins));
-  }
-  if (t2 === '/') return new Set(['X', '—', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
-  return new Set();
-}
-
-// ---------------------------------------------------------------------------
-// Pin deck helpers
-// ---------------------------------------------------------------------------
-
-// Synthesise a pinsStanding array from a chip-bar notation string.
-// Used when throw N was entered via chip bar so we can still drive PinDeck
-// correctly for throw N+1 (correct "/" detection, correct available-pin count).
-function synthFromNotation(notation: string): boolean[] {
-  if (notation === 'X') return Array(10).fill(false);       // all knocked
-  if (notation === '—' || notation === '0') return ALL_UP;  // gutter
-  const n = parseInt(notation, 10);
-  if (isNaN(n)) return ALL_UP;
-  // First n indices knocked (false), remaining standing (true)
-  return Array.from({ length: 10 }, (_, i) => i >= n);
-}
-
-// Return the pinsStanding state after a specific throw, real or synthesised.
-function getPinsAfterThrow(frame: FrameData, throwIdx: number): boolean[] {
-  const actual = frame.pinsStanding?.[throwIdx];
-  if (actual) return actual;
-  return synthFromNotation(frame.throws[throwIdx]);
-}
-
-// Derive the PinDeck props for the CURRENT pending throw in a frame.
-// Returns null when the frame is complete — there is no pending throw to enter.
-function getPinDeckProps(
-  frames: FrameData[],
-  fi: number,
-): { availablePins: boolean[]; isFirstThrow: boolean; prevPinsStanding: boolean[] | null } | null {
-  if (isFrameComplete(frames, fi)) return null;
-
-  const frame = frames[fi];
-  const ti = frame.throws.length; // index of the throw about to be entered
-  const is10th = fi === 9;
-
-  if (!is10th) {
-    if (ti === 0) return { availablePins: ALL_UP, isFirstThrow: true, prevPinsStanding: null };
-    const prev = getPinsAfterThrow(frame, 0);
-    return { availablePins: prev, isFirstThrow: false, prevPinsStanding: prev };
-  }
-
-  // ---- 10th frame ----
-  if (ti === 0) return { availablePins: ALL_UP, isFirstThrow: true, prevPinsStanding: null };
-
-  if (ti === 1) {
-    if (frame.throws[0] === 'X') {
-      // Strike on first ball → reset all 10 for second ball
-      return { availablePins: ALL_UP, isFirstThrow: true, prevPinsStanding: null };
-    }
-    const prev = getPinsAfterThrow(frame, 0);
-    return { availablePins: prev, isFirstThrow: false, prevPinsStanding: prev };
-  }
-
-  // ti === 2 (third ball in 10th)
-  const t1 = frame.throws[0];
-  const t2 = frame.throws[1];
-
-  if (t1 === 'X' && t2 === 'X') {
-    // Two strikes → reset all 10
-    return { availablePins: ALL_UP, isFirstThrow: true, prevPinsStanding: null };
-  }
-  if (t1 === 'X') {
-    // First was strike, second was not → third at remaining pins from second ball
-    const prev = getPinsAfterThrow(frame, 1);
-    return { availablePins: prev, isFirstThrow: false, prevPinsStanding: prev };
-  }
-  // First two formed a spare → reset all 10
-  return { availablePins: ALL_UP, isFirstThrow: true, prevPinsStanding: null };
-}
 
 // ---------------------------------------------------------------------------
 // Sub-components
@@ -470,64 +229,6 @@ function ThrowNoteBar({
 // ---------------------------------------------------------------------------
 // Screen
 // ---------------------------------------------------------------------------
-
-// N24 (Phase 31A): the dirty check compares frames in a normal form, so
-// adding then deleting a Pins throw (pinsStanding undefined -> [] ) or typing
-// then clearing a note reads as "unchanged" -- no spurious Discard prompt.
-function framesKey(frames: FrameData[]): string {
-  return JSON.stringify(
-    frames.map((f) => {
-      const ps = (f.pinsStanding ?? []).slice(0, f.throws.length);
-      const notes: Record<string, string> = {};
-      for (const [k, v] of Object.entries(f.throwNotes ?? {})) {
-        if (v) notes[k] = v;
-      }
-      return {
-        t: f.throws,
-        n: f.note ?? '',
-        tn: notes,
-        p: ps.some((x) => x != null) ? ps.map((x) => x ?? null) : null,
-        m: f.missTag ?? null,
-      };
-    })
-  );
-}
-
-// Phase 31B: a miss tag belongs to a non-strike first ball; once that ball
-// is deleted (or the frame is now a strike) the tag goes too.
-function dropTagIfNoFirstBall(f: FrameData): FrameData {
-  if (!f.missTag) return f;
-  if (f.throws.length > 0 && f.throws[0] !== 'X') return f;
-  const { missTag: _drop, ...rest } = f;
-  return rest;
-}
-
-function emptyFrames(): FrameData[] {
-  return Array.from({ length: 10 }, () => ({ throws: [], note: '', throwNotes: {} }));
-}
-
-function throwEntriesToFrameData(entries: ThrowEntry[]): FrameData[] {
-  const result = emptyFrames();
-  for (let i = 0; i < Math.min(entries.length, 10); i++) {
-    const e = entries[i];
-    result[i] = {
-      throws: e.throws ?? [],
-      note: e.note ?? '',
-      throwNotes: e.throwNotes ?? {},
-      pinsStanding: e.pinsStanding ?? undefined,
-      ...(isMissTag(e.missTag) ? { missTag: e.missTag } : {}),
-    };
-  }
-  return result;
-}
-
-// Return the index of the first incomplete frame (for positioning cursor after pre-load).
-function firstIncompleteFrame(frames: FrameData[]): number {
-  for (let i = 0; i < 10; i++) {
-    if (!isFrameComplete(frames, i)) return i;
-  }
-  return 9;
-}
 
 function LogFramesBody() {
   const { gameIndex, priorScores, initialFrames, source, token, gameId } = useLocalSearchParams<{

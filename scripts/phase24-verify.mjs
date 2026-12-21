@@ -1,9 +1,9 @@
 // Phase 24 verification harness — THROWAWAY, NOT SHIPPED.
 //
 // Run (seeds smoke test):
-//   node scripts/phase24-verify.mjs --expect 18,0,0
+//   node --import ./scripts/checks/register.mjs scripts/phase24-verify.mjs --expect 18,0,0
 // Run (real data, tomorrow — AFTER Marcus bowls, buckets become 24/13/1=38):
-//   node scripts/phase24-verify.mjs --expect 24,13,1 \
+//   node --import ./scripts/checks/register.mjs scripts/phase24-verify.mjs --expect 24,13,1 \
 //     --at-avg <x> --at-games <x> --at-sessions 38 --at-league-avg <x> --at-league-games <x>
 //
 // --expect  w,j,n : expected session counts per season in ASCENDING start order
@@ -16,15 +16,15 @@
 // Data: reads docs/phase24-data.json (real export; array or {sessions:[...]}) if
 // present, else falls back to src/seeds.js and flags that it is NOT the real set.
 //
-// computeLeaveStats is imported from real source (leaveUtils.js) so Makeable %
-// cannot diverge. calcMetrics / calcAdvancedStats are copied verbatim from
-// app/(tabs)/stats/index.tsx (RN component, not importable in Node); the season
-// helpers mirror src/seasons.ts.
+// v2.1 P41: everything is imported from the real source (it used to run copies).
+// Needs the resolver: node --import ./scripts/checks/register.mjs scripts/phase24-verify.mjs ...
 
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { computeLeaveStats } from '../src/leaveUtils.js';
+import { calcMetrics, calcAdvancedStats } from '../src/stats.ts';
+import { DEFAULT_SEASONS, resolveSeasonRanges, seasonForDate } from '../src/seasons.ts';
 import { SEED_SESSIONS } from '../src/seeds.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -70,125 +70,11 @@ if (!forceSeeds && existsSync(DATA_PATH)) {
   sessions = SEED_SESSIONS;
 }
 
-// --- Season helpers (mirror src/seasons.ts) ---------------------------------
-const DEFAULT_SEASONS = [
-  { id: 'winners-2025', label: "Bob's Saturday Winners 2025", short: 'Winners 25', start: '2025-09-06' },
-  { id: 'jubilee-2026', label: "Bob's Saturday Jubilee 2026", short: 'Jubilee 26', start: '2026-05-30' },
-  { id: 'winners-2026', label: "Bob's Saturday Winners 2026", short: 'Winners 26', start: '2026-09-12' },
-];
 function addDaysISO(iso, days) {
   const d = new Date(iso + 'T00:00:00Z');
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
-function resolveSeasonRanges(seasons) {
-  const sorted = [...seasons].sort((a, b) => a.start.localeCompare(b.start));
-  return sorted.map((s, i) => {
-    const next = sorted[i + 1];
-    return { ...s, end: next ? addDaysISO(next.start, -1) : null };
-  });
-}
-function seasonForDate(date, seasons) {
-  for (const r of resolveSeasonRanges(seasons)) {
-    if (date >= r.start && (r.end === null || date <= r.end)) return r.id;
-  }
-  return null;
-}
-
-// --- Metric functions (verbatim from app/(tabs)/stats/index.tsx) ------------
-function calcMetrics(sessions) {
-  if (sessions.length === 0) return null;
-  const allGames = sessions.flatMap(s => s.games.filter(g => g.score != null));
-  if (allGames.length === 0) return null;
-  const scores = allGames.map(g => g.score);
-  const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
-  const highGame = Math.max(...scores);
-  let highSeries = 0;
-  // Part 6b: 3-game sessions only (mirrors threeGameSeriesTotal in stats.tsx).
-  for (const s of sessions) {
-    const scored = s.games.filter(g => g.score != null);
-    if (scored.length !== 3) continue;
-    const total = scored.reduce((sum, g) => sum + g.score, 0);
-    if (total > highSeries) highSeries = total;
-  }
-  const gamesWithFrames = allGames.filter(g => Array.isArray(g.frames) && g.frames.length > 0);
-  let frameStats = null;
-  if (gamesWithFrames.length > 0) {
-    let totalFrames = 0, strikes = 0, spareOpps = 0, spares = 0, opens = 0;
-    for (const g of gamesWithFrames) {
-      const scoringFrames = g.frames.slice(0, 9);
-      for (const f of scoringFrames) {
-        totalFrames++;
-        if (f.throws[0] === 'X') strikes++;
-        else { spareOpps++; if (f.throws[1] === '/') spares++; else opens++; }
-      }
-    }
-    frameStats = {
-      strikeRate: totalFrames > 0 ? (strikes / totalFrames) * 100 : 0,
-      spareRate: spareOpps > 0 ? (spares / spareOpps) * 100 : 0,
-      opensPerGame: gamesWithFrames.length > 0 ? opens / gamesWithFrames.length : 0,
-    };
-  }
-  return { avg, highGame, highSeries, frameStats, gameCount: allGames.length, sessionCount: sessions.length };
-}
-
-function firstBallPins(t) {
-  if (t === 'X') return 10;
-  if (t === '—' || t === '-') return 0;
-  const n = parseInt(t, 10);
-  return isNaN(n) ? null : n;
-}
-const frameIsStrike = f => f.throws[0] === 'X';
-const frameIsSpare = f => f.throws[1] === '/';
-const frameIsMark = f => frameIsStrike(f) || frameIsSpare(f);
-const frameIsOpen = f => f.throws[0] !== 'X' && f.throws[1] != null && f.throws[1] !== '/';
-
-function calcAdvancedStats(sessions) {
-  let firstBallTotal = 0, firstBallCount = 0;
-  let bounceOpp = 0, bounceHit = 0;
-  let doubleOpp = 0, doubleHit = 0;
-  let cleanGames = 0, gamesWithFrames = 0;
-  for (const s of sessions) {
-    for (const g of s.games) {
-      if (!Array.isArray(g.frames) || g.frames.length === 0) continue;
-      const frames = g.frames;
-      gamesWithFrames++;
-      for (const f of frames) {
-        if (!f || !Array.isArray(f.throws) || f.throws.length === 0) continue;
-        const pins = firstBallPins(f.throws[0]);
-        if (pins != null) { firstBallTotal += pins; firstBallCount++; }
-      }
-      let hasOpen = false;
-      for (const f of frames) { if (f && frameIsOpen(f)) { hasOpen = true; break; } }
-      if (!hasOpen) cleanGames++;
-      for (let i = 0; i < frames.length - 1 && i < 9; i++) {
-        const f = frames[i], next = frames[i + 1];
-        if (!f || !next) continue;
-        if (frameIsOpen(f)) { bounceOpp++; if (frameIsMark(next)) bounceHit++; }
-      }
-      const balls = [];
-      for (let i = 0; i < frames.length && i < 9; i++) {
-        const t = frames[i]?.throws ?? [];
-        if (t[0] === 'X') balls.push('X');
-        else { if (t[0] != null) balls.push(t[0]); if (t[1] != null) balls.push(t[1]); }
-      }
-      if (frames[9] && Array.isArray(frames[9].throws)) {
-        for (const t of frames[9].throws.slice(0, 3)) balls.push(t);
-      }
-      for (let k = 0; k < balls.length - 1; k++) {
-        if (balls[k] === 'X') { doubleOpp++; if (balls[k + 1] === 'X') doubleHit++; }
-      }
-    }
-  }
-  return {
-    firstBallAvg: firstBallCount > 0 ? firstBallTotal / firstBallCount : null,
-    bounceBackPct: bounceOpp > 0 ? (bounceHit / bounceOpp) * 100 : null,
-    doublesPct: doubleOpp > 0 ? (doubleHit / doubleOpp) * 100 : null,
-    cleanGames,
-    gamesWithFrames,
-  };
-}
-
 // --- Aggregate (mirror stats.tsx computeSeasonMetrics) ----------------------
 function seasonMetrics(subset) {
   const m = calcMetrics(subset);
@@ -352,7 +238,7 @@ console.log('\n[6] Metric definitions (from source)');
 console.log('  Bounce-Back %: frame after an OPEN that scored a MARK (strike OR spare); anchors frames 1-9, no game-boundary crossing.');
 console.log('  First Ball Avg: mean pins on throw[0] of EVERY frame incl. the 10th; EXCLUDES 10th-frame fill balls. X=10, dash=0.');
 console.log('  Clean Games: games with zero open frames; DENOMINATOR = games WITH frame data (not all games).');
-console.log('  Spare %: spares / non-strike frames in frames 1-9; SPLITS ARE IN THE DENOMINATOR (Makeable excludes them, Spare does not).');
+console.log('  Spare %: spares / finished non-strike frames, all 10 frames (D2), fill balls not counted; SPLITS ARE IN THE DENOMINATOR (Makeable excludes them, Spare does not).');
 console.log('  Makeable % current color band (conversionColor): green >=80, orange >=60, red <60. LOCKED — unchanged this phase.');
 
 console.log('\n' + '='.repeat(70));

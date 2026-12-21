@@ -26,6 +26,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { readSessions, readSessionsResult, writeSessions, revertSessionsCache, readSettings, KEYS } from '@/src/storage';
 import { writeBackup } from '@/src/backup';
+import { countFrames } from '@/src/frames';
 import { notifyDataChanged, onDataChanged } from '@/src/dataEvents';
 import type { ThrowEntry, GameEntry, Session, Settings } from '@/src/types';
 import HeaderIconButton from '@/components/v2/HeaderIconButton';
@@ -136,38 +137,17 @@ function calcFrameStats(
   const gamesWithFrames = games.filter((g) => g.frames && g.frames.length === 10);
   if (!gamesWithFrames.length) return null;
 
-  let totalStrikes = 0;
-  let totalSpares = 0;
-  let totalOpens = 0;
-  let totalNonStrikeFrames = 0;
-
+  // v2.1 D2: the shared frame rule -- all 10 frames, fill balls not counted.
+  // (An X X X 10th used to add 3 strikes here and 1 everywhere else.)
+  let strikes = 0, spares = 0, opens = 0;
   for (const game of gamesWithFrames) {
-    const frames = game.frames!;
-    for (let i = 0; i < 9; i++) {
-      const f = frames[i];
-      if (!f || !f.throws.length) continue;
-      if (f.throws[0] === 'X') {
-        totalStrikes++;
-      } else {
-        totalNonStrikeFrames++;
-        if (f.throws[1] === '/') {
-          totalSpares++;
-        } else if (f.throws.length >= 2) {
-          totalOpens++;
-        }
-      }
-    }
-    const f10 = frames[9];
-    if (f10 && f10.throws.length) {
-      for (const t of f10.throws) {
-        if (t === 'X') totalStrikes++;
-      }
-    }
+    const c = countFrames(game.frames);
+    strikes += c.strikes;
+    spares += c.spares;
+    opens += c.opens;
   }
-
-  const sparesPct =
-    totalNonStrikeFrames > 0 ? (totalSpares / totalNonStrikeFrames) * 100 : null;
-  return { strikes: totalStrikes, sparesPct, opens: totalOpens };
+  const chances = spares + opens;
+  return { strikes, sparesPct: chances > 0 ? (spares / chances) * 100 : null, opens };
 }
 
 function MadeCutBadge({ madeCut }: { madeCut: string | null }) {

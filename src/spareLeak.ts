@@ -1,3 +1,4 @@
+import { firstBallPins } from './frames';
 import { isSplit } from './leaveUtils';
 import type { Session, ThrowEntry } from './types';
 
@@ -56,15 +57,6 @@ export interface SpareLeak {
 }
 
 const emptyBucket = (): SpareBucket => ({ attempts: 0, made: 0, pinsLost: 0, costed: 0 });
-
-// Pins knocked down by one first ball. '—' (em dash, U+2014) is the gutter token.
-function firstBallPins(t: string | undefined): number | null {
-  if (t == null) return null;
-  if (t === 'X') return 10;
-  if (t === '—' || t === '-') return 0;
-  const n = parseInt(t, 10);
-  return Number.isNaN(n) ? null : Math.max(0, Math.min(10, n));
-}
 
 // Pins knocked down by a second ball given how many were left.
 function secondBallPins(t: string | undefined, left: number): number | null {

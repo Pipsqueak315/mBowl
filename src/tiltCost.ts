@@ -1,3 +1,4 @@
+import { firstBallPins, frameIsMark, frameIsOpen, frameKind } from './frames';
 import type { Session, ThrowEntry } from './types';
 
 // ---------------------------------------------------------------------------
@@ -36,21 +37,9 @@ export interface TiltCost {
   excessPct: number | null;
 }
 
-const isStrike = (f: ThrowEntry) => f.throws?.[0] === 'X';
-const isSpare = (f: ThrowEntry) => f.throws?.[1] === '/';
-const isMark = (f: ThrowEntry) => isStrike(f) || isSpare(f);
-// A finished non-mark frame (same rule as Stats' frameIsOpen).
-const isOpen = (f: ThrowEntry) =>
-  Array.isArray(f.throws) && f.throws[0] !== 'X' && f.throws[1] != null && f.throws[1] !== '/';
-const isDone = (f: ThrowEntry) => isMark(f) || isOpen(f);
-
-function firstBallPins(t: string | undefined): number | null {
-  if (t == null) return null;
-  if (t === 'X') return 10;
-  if (t === '—' || t === '-') return 0;
-  const n = parseInt(t, 10);
-  return Number.isNaN(n) ? null : Math.max(0, Math.min(10, n));
-}
+const isMark = frameIsMark;
+const isOpen = frameIsOpen;
+const isDone = (f: ThrowEntry) => frameKind(f) !== null;
 
 export function computeTiltCost(sessions: Session[]): TiltCost {
   let games = 0;

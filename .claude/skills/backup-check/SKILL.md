@@ -20,5 +20,5 @@ description: Read an mBowl-backup.json and report sessions, games, averages, fra
    differs, stop: do not continue the move or upgrade until it's explained.
 5. For a deeper stats comparison, the Phase 24 harness reads any file:
    ```
-   node scripts/phase24-verify.mjs --data path/to/file.json --expect <w25>,<j26>,<w26>
+   node --import ./scripts/checks/register.mjs scripts/phase24-verify.mjs --data path/to/file.json --expect <w25>,<j26>,<w26>
    ```

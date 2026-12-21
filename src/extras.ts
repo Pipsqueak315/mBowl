@@ -1,6 +1,7 @@
 // Phase 31B helpers: per-game extras (speed, line, ball switch), per-session
 // extras (house, condition, spare drill), ball wear, miss tags, season recap,
 // CSV export. Everything here is pure -- read-time math over saved sessions.
+import { countFrames, type FrameCounts } from './frames';
 import type {
   Ball,
   DrillCounts,
@@ -467,27 +468,9 @@ export const CSV_HEADER = [
   'strikes', 'spares', 'opens', 'frames_logged', 'game_notes', 'session_notes',
 ];
 
-function frameCounts(frames: GameEntry['frames']): { strikes: number; spares: number; opens: number } | null {
-  if (!frames || !frames.length) return null;
-  let strikes = 0;
-  let spares = 0;
-  let opens = 0;
-  frames.forEach((f, i) => {
-    const t = f?.throws ?? [];
-    if (!t.length) return;
-    if (i < 9) {
-      if (t[0] === 'X') strikes++;
-      else if (t[1] === '/') spares++;
-      else if (t.length >= 2) opens++;
-      return;
-    }
-    // 10th: count each first ball / spare the same way as frames 1-9 do for
-    // its first frame-equivalent only (strike on ball 1, or spare on ball 2).
-    if (t[0] === 'X') strikes++;
-    else if (t[1] === '/') spares++;
-    else if (t.length >= 2) opens++;
-  });
-  return { strikes, spares, opens };
+// v2.1 D2: the shared frame rule (src/frames.ts); null = no frame data.
+function frameCounts(frames: GameEntry['frames']): FrameCounts | null {
+  return frames && frames.length ? countFrames(frames) : null;
 }
 
 export function sessionsToCsv(sessions: Session[]): string {
