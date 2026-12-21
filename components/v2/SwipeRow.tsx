@@ -18,7 +18,7 @@
 //    screen edge while its label stays in the visible part.
 //  - Grouped rows (Log game cards) pass `radius`: the row and its actions are
 //    clipped to the card's rounded corners, like iOS inset-grouped lists.
-import { useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Text, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 import ReanimatedSwipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
@@ -34,6 +34,14 @@ export type SwipeAction = {
 
 /** Width of one action block (iOS uses ~74-80pt). */
 export const SWIPE_ACTION_WIDTH = 80;
+
+// v2.1 P32: like iOS, opening one row closes the one that was open, and a
+// scroll closes it too (lists call closeOpenSwipeRow from onScrollBeginDrag).
+let openRow: SwipeableMethods | null = null;
+export function closeOpenSwipeRow(): void {
+  openRow?.close();
+  openRow = null;
+}
 
 const ANIMATION = { ...motion.spring };
 
@@ -57,6 +65,13 @@ export default function SwipeRow({
 }) {
   const ref = useRef<SwipeableMethods>(null);
   const hasActions = enabled && actions.length > 0;
+  // A deleted row must not stay behind as "the open one".
+  useEffect(() => {
+    const mine = ref.current;
+    return () => {
+      if (openRow === mine) openRow = null;
+    };
+  }, []);
 
   return (
     <ReanimatedSwipeable
@@ -66,6 +81,13 @@ export default function SwipeRow({
       rightThreshold={SWIPE_ACTION_WIDTH * 0.6}
       animationOptions={ANIMATION}
       enabled={hasActions}
+      onSwipeableWillOpen={() => {
+        if (openRow && openRow !== ref.current) openRow.close();
+        openRow = ref.current;
+      }}
+      onSwipeableClose={() => {
+        if (openRow === ref.current) openRow = null;
+      }}
       containerStyle={[radius > 0 && { borderRadius: radius }, style]}
       renderRightActions={
         hasActions

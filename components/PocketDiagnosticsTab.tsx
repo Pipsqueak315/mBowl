@@ -14,6 +14,7 @@ import EditableField from '@/components/v2/EditableField';
 import { animateNextLayout } from '@/src/v2/motion';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { readSessions } from '@/src/storage';
+import { onDataChanged } from '@/src/dataEvents';
 import { computeLeaveStats } from '@/src/leaveUtils';
 import { CARD_LEAVE_KEYS } from '@/src/leaveFixes';
 import SegmentedControl from '@/components/v2/SegmentedControl';
@@ -127,8 +128,16 @@ export default function PocketDiagnosticsTab({
   const [hasPinData, setHasPinData] = useState(false);
   const [leavesLoading, setLeavesLoading] = useState(true);
 
-  // Load all-time leave data on mount
+  // v2.1 P30: load My Data when it's opened, not when the tab mounts (it reads
+  // every frame of every session). While it's open, a session saved, edited or
+  // restored elsewhere reloads it -- since Batch 1 this page stays mounted, so
+  // loading once on mount left it a session behind.
+  const [dataTick, setDataTick] = useState(0);
+  useEffect(() => onDataChanged((source) => {
+    if (source === 'log' || source === 'history' || source === 'restore') setDataTick(n => n + 1);
+  }), []);
   useEffect(() => {
+    if (mode !== 'mydata') return;
     let active = true;
     readSessions().then(sessions => {
       if (!active) return;
@@ -141,7 +150,7 @@ export default function PocketDiagnosticsTab({
       setLeavesLoading(false);
     });
     return () => { active = false; };
-  }, []);
+  }, [mode, dataTick]);
 
   // ---- Helpers --------------------------------------------------------------
 
@@ -424,6 +433,9 @@ const s = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 4,
     paddingBottom: 12,
+    width: '100%',
+    maxWidth: 632,
+    alignSelf: 'center',
   },
   // Scroll
   scroll: {
@@ -433,6 +445,10 @@ const s = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 4,
     paddingBottom: 40,
+    // v2.1 P31: a readable line length on the open screen (no effect on the cover)
+    width: '100%',
+    maxWidth: 632,
+    alignSelf: 'center',
   },
 
   // Card

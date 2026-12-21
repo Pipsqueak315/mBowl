@@ -172,9 +172,14 @@ export default function PinDeck({
                   onPress={() => togglePin(pinIndex)}
                   activeOpacity={available ? 0.65 : 1}
                   disabled={!available}
+                  // v2.1 P37
+                  accessibilityRole="button"
+                  accessibilityLabel={`Pin ${pinIndex + 1}, ${available && isStanding ? 'standing' : 'down'}`}
+                  accessibilityState={{ disabled: !available }}
                   hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                 >
                   <Text
+                    maxFontSizeMultiplier={1.4}
                     style={[
                       styles.pinLabel,
                       available && isStanding  && styles.pinLabelStanding,
@@ -300,7 +305,7 @@ const styles = StyleSheet.create({
   quickBtn: {
     flex: 1,
     backgroundColor: '#2C2C2E',
-    borderRadius: 10,
+    borderRadius: 999,
     paddingVertical: 14,
     alignItems: 'center',
   },
@@ -312,7 +317,7 @@ const styles = StyleSheet.create({
   confirmBtn: {
     flex: 1,
     backgroundColor: '#00CEC9',
-    borderRadius: 10,
+    borderRadius: 999,
     paddingVertical: 14,
     alignItems: 'center',
   },

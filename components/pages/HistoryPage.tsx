@@ -34,7 +34,7 @@ import { IconSymbol } from '@/components/ui/icon-symbol';
 import { FrameGrid } from '@/components/FrameGrid';
 import FilterHeader from '@/components/v2/FilterHeader';
 import { useSideInsets, usePageVisible } from '@/src/v2/page';
-import SwipeRow from '@/components/v2/SwipeRow';
+import SwipeRow, { closeOpenSwipeRow } from '@/components/v2/SwipeRow';
 import { animateNextLayout } from '@/src/v2/motion';
 import { color } from '@/src/v2/theme';
 import { filterSessions, ALL_TIME, type SeasonSelection, type TypeFilter } from '@/src/sessionFilter';
@@ -954,6 +954,7 @@ export default function HistoryPage({ embedded = false }: { embedded?: boolean }
           </View>
         ) : (
           <FlatList
+            onScrollBeginDrag={closeOpenSwipeRow}
             ListHeaderComponent={
               filtered.length > 0 ? (
                 <View style={[styles.listHeader, { paddingLeft: 16 + sideInsets.left, paddingRight: 16 + sideInsets.right }]}>

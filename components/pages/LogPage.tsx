@@ -1,3 +1,4 @@
+import { animateNextLayout } from '@/src/v2/motion';
 import { framesParam } from '@/src/framesParam';
 import { useState, useLayoutEffect, useEffect, useRef, useCallback } from 'react';
 import SettingsContent from '@/components/SettingsContent';
@@ -689,7 +690,10 @@ export default function LogPage() {
     return pending;
   }
 
-  const addGame = () => setGames((prev) => [...prev, makeGame()]);
+  const addGame = () => {
+    animateNextLayout();
+    setGames((prev) => [...prev, makeGame()]);
+  };
 
   const confirmRemove = (id: string) => {
     const n = games.findIndex((g) => g.id === id) + 1;
@@ -700,6 +704,7 @@ export default function LogPage() {
         style: 'destructive',
         onPress: () => {
           haptic.warning(); // v2.1 P7
+          animateNextLayout();
           setGames((prev) => prev.filter((g) => g.id !== id));
         },
       },
@@ -1143,6 +1148,7 @@ export default function LogPage() {
               style={styles.fieldRow}
               onPress={() => {
                 Keyboard.dismiss(); // v2.1 P1
+                animateNextLayout();
                 setShowDatePicker((v) => !v);
               }}
             >
@@ -1611,7 +1617,7 @@ const styles = StyleSheet.create({
   laneBar: { alignSelf: 'stretch' },
   drillCard: { paddingVertical: 16, gap: 12 },
   drillButtons: { flexDirection: 'row', gap: 10 },
-  drillBtn: { flex: 1, minHeight: 52, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  drillBtn: { flex: 1, minHeight: 52, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
   drillMade: { backgroundColor: '#00CEC9' },
   drillMissed: { backgroundColor: '#2C2C2E' },
   drillBtnText: { fontSize: 17, fontWeight: '600', color: '#000000' },
@@ -1781,7 +1787,7 @@ const styles = StyleSheet.create({
   resumeSubtitle: { fontSize: 15, color: '#8E8E93', textAlign: 'center', marginBottom: 8 },
   resumeButton: {
     backgroundColor: '#00CEC9',
-    borderRadius: 13,
+    borderRadius: 999,
     paddingVertical: 15,
     alignItems: 'center',
   },

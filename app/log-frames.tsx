@@ -1,3 +1,4 @@
+import { animateNextLayout } from '@/src/v2/motion';
 import { useState, useLayoutEffect, useEffect, useRef, useMemo } from 'react';
 import {
   AppState,
@@ -87,7 +88,10 @@ function FrameNoteField({
   const [open, setOpen] = useState(() => value.trim() !== '');
   return (
     <View style={styles.frameNoteWrapper}>
-      <TouchableOpacity activeOpacity={0.6} style={styles.frameNoteToggle} onPress={() => setOpen((v) => !v)}>
+      <TouchableOpacity activeOpacity={0.6} style={styles.frameNoteToggle} onPress={() => {
+        animateNextLayout();
+        setOpen((v) => !v);
+      }}>
         <Text style={styles.frameNoteLabel}>Frame note</Text>
         <IconSymbol
           name={open ? 'chevron.up' : 'chevron.down'}
@@ -200,7 +204,10 @@ function ThrowNoteBar({
   const note = frame.throwNotes[ti] ?? '';
   return (
     <View style={styles.throwNoteBar}>
-      <TouchableOpacity activeOpacity={0.6} style={styles.throwNoteToggle} onPress={() => setOpen((v) => !v)}>
+      <TouchableOpacity activeOpacity={0.6} style={styles.throwNoteToggle} onPress={() => {
+        animateNextLayout();
+        setOpen((v) => !v);
+      }}>
         <Text style={styles.throwNoteLabel}>Throw {ti + 1} note</Text>
         <IconSymbol
           name={open ? 'chevron.up' : 'chevron.down'}
@@ -1076,7 +1083,7 @@ const styles = StyleSheet.create({
   doneButton: {
     marginTop: 16,
     backgroundColor: '#00CEC9',
-    borderRadius: 13,
+    borderRadius: 999,
     paddingVertical: 14,
     paddingHorizontal: 48,
   },
@@ -1109,7 +1116,7 @@ const styles = StyleSheet.create({
   doneInlineText: { fontSize: 15, fontWeight: '600', color: '#FFFFFF' },
   doneInlineButton: {
     backgroundColor: '#00CEC9',
-    borderRadius: 10,
+    borderRadius: 999,
     minHeight: 44,
     paddingHorizontal: 24,
     justifyContent: 'center',

@@ -1,3 +1,4 @@
+import { animateNextLayout } from '@/src/v2/motion';
 import { useState, useEffect, useRef } from 'react';
 import {
   View,
@@ -391,6 +392,7 @@ export default function EditSessionModal({
                 style={styles.fieldRow}
                 onPress={() => {
                   Keyboard.dismiss(); // v2.1 P1
+                  animateNextLayout();
                   setShowDatePicker(v => !v);
                 }}
               >

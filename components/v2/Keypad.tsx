@@ -58,6 +58,7 @@ export default function Keypad({
                 accessibilityState={{ disabled: !enabled }}
               >
                 <Text
+                  maxFontSizeMultiplier={1.4}
                   style={[
                     styles.keyText,
                     k === 'X' && enabled && styles.strikeText,

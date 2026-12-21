@@ -1,3 +1,4 @@
+import { animateNextLayout } from '@/src/v2/motion';
 // Phase 31B: the optional per-game rows shared by the Log form and the History
 // edit sheet -- speed, line (feet -> target), and a mid-game ball switch.
 // Everything is optional; blank rows save nothing.
@@ -47,6 +48,7 @@ export default function GameExtrasFields({
         style={styles.row}
         onPress={() => {
           Haptics.selectionAsync();
+          animateNextLayout();
           setOpen((v) => !v);
         }}
         accessibilityRole="button"

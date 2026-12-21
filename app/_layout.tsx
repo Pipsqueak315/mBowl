@@ -36,6 +36,10 @@ import { INITIAL_BALLS } from '../src/balls';
 // follows the phone, and iOS's own Rotation Lock (Control Center) is the
 // switch. expo-screen-orientation stays in the binary, unused.
 
+// v2.1 P35: pure black behind everything (the stock dark theme is a hair
+// lighter), so nothing flashes on rotate, fold or a sheet opening.
+const THEME = { ...DarkTheme, colors: { ...DarkTheme.colors, background: '#000000' } };
+
 export default function RootLayout() {
   useEffect(() => {
     // v2.1 P4: set when launch recovery wrote data (a first-launch restore or a
@@ -174,8 +178,8 @@ export default function RootLayout() {
   }, []);
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <ThemeProvider value={DarkTheme}>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#000000' }}>
+      <ThemeProvider value={THEME}>
         <Stack>
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           {/* SDK 58: iOS 26+ stack headers default to transparent Liquid Glass

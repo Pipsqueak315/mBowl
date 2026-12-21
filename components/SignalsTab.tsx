@@ -443,6 +443,10 @@ const s = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 4,
     paddingBottom: 40,
+    // v2.1 P31: a readable line length on the open screen (no effect on the cover)
+    width: '100%',
+    maxWidth: 632,
+    alignSelf: 'center',
   },
 
   // Section label

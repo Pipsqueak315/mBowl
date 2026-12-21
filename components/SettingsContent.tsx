@@ -1,3 +1,4 @@
+import { animateNextLayout } from '@/src/v2/motion';
 import { useState, useEffect, useRef } from 'react';
 import {
   View,
@@ -538,6 +539,7 @@ export default function SettingsContent({ onClose }: Props) {
           style={styles.fieldRow}
           onPress={() => {
             Keyboard.dismiss(); // v2.1 P1
+            animateNextLayout();
             setShowSeasonStartPicker(v => !v);
           }}
         >
@@ -731,7 +733,10 @@ export default function SettingsContent({ onClose }: Props) {
           <TouchableOpacity activeOpacity={0.6}
             style={styles.addLinkTap}
             hitSlop={{ left: 12, right: 12 }}
-            onPress={() => setAddingBall(v => !v)}
+            onPress={() => {
+              animateNextLayout();
+              setAddingBall(v => !v);
+            }}
           >
             <Text style={styles.addLink}>{addingBall ? 'Cancel' : 'Add ball'}</Text>
           </TouchableOpacity>
@@ -1146,7 +1151,7 @@ const styles = StyleSheet.create({
   },
   saveBtn: {
     backgroundColor: '#00CEC9',
-    borderRadius: 10,
+    borderRadius: 999,
     paddingVertical: 13,
     alignItems: 'center',
     marginBottom: 16,

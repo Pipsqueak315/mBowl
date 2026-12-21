@@ -44,13 +44,14 @@ export default function Scorecard({
             accessibilityState={{ selected: isCurrent }}
             accessibilityLabel={`Frame ${fi + 1}${score !== null ? `, ${score}` : ''}`}
           >
-            <Text style={[styles.num, isCurrent && styles.numCurrent]}>{fi + 1}</Text>
+            <Text maxFontSizeMultiplier={1.1} style={[styles.num, isCurrent && styles.numCurrent]}>{fi + 1}</Text>
             <View style={styles.throws}>
               {Array.from({ length: slotCount }).map((_, i) => {
                 const t = frame.throws[i];
                 return (
                   <Text
                     key={i}
+                    maxFontSizeMultiplier={1.1}
                     style={[styles.throw, t === 'X' && styles.strike]}
                     numberOfLines={1}
                   >
@@ -60,7 +61,7 @@ export default function Scorecard({
               })}
             </View>
             <View style={styles.bottom}>
-              <Text style={[styles.score, isCurrent && styles.scoreCurrent]} numberOfLines={1}>
+              <Text maxFontSizeMultiplier={1.1} style={[styles.score, isCurrent && styles.scoreCurrent]} numberOfLines={1}>
                 {score !== null ? String(score) : ''}
               </Text>
               {hasPinData && <View style={styles.pinDot} />}
