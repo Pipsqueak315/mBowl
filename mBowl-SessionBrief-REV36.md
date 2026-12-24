@@ -7,13 +7,17 @@
 
 ## START HERE (Dec 24, 2026)
 
-**One-line status:** v2.1 Batches 2, 3 and part of 4 are **BUILT and READY on branch `v2.1-batch4`** (it contains 2 + 3 + 4a). CI green, two independent reviews PASS WITH WARNINGS (no blockers), backup gate done, color bands re-tuned. **NOT merged, NOT shipped: waiting on Marcus's "ship it".** `master` = `6e6c21c` (app code `f9c54dd`, Batch 1), live group `65139eb1-2d20-4295-95a2-f5b5657c67d3` = the **rollback target**.
+**One-line status:** v2.1 Batches 2, 3 and 4a **SHIPPED Dec 24 ~13:20** (Marcus: "yep ship it"). `master` @ `7527245`, OTA run 51668470822 -> **update group `a2b613df-1484-40d0-88d5-f25dcabf369a`**, runtime 2.0.0. No storage key or data-shape change. **Rollback target:** `65139eb1-2d20-4295-95a2-f5b5657c67d3` (Batch 1), safe (`docs/ROLLBACK.md`).
+
+**STILL TO DO: the rest of Batch 4 (4b) and Batch 5. Scheduled for AFTER THE NEXT LEAGUE SESSION (Marcus, Dec 24).** Nothing new gets built or shipped before then, so any problem on league night is easy to trace to this update. The list is under "Still to do" below.
 
 **Backup gate (export 2026-12-24 21:09Z):** 50 sessions / 155 games / avg 176.0 / high 253 / 98 framed games / 860 pinned frames / 10 balls / goals 190 + 630. = the Nov 24 baseline (46 / 143) + the 4 league nights 11/28-12/19. No duplicate ids; all 98 framed games re-score to their saved score. Winners 26: 13 nights, 182.5.
 
 **Next, in order:**
-1. **Marcus: "ship it"** -> Claude fast-forwards `master` to `v2.1-batch4`, confirms it moved, dispatches `ota.yml`, adds the group to ROLLBACK.md.
-2. **Marcus:** open mBowl, swipe closed, reopen. Device checks below, plus the 13 Batch 1 checks in REV35 if not done. Then an Export -> `backup-check` should still say 50 / 155 (plus anything new).
+1. **Marcus:** open mBowl, swipe it closed, reopen (downloads on one launch, applies on the next).
+2. **Marcus, before the next league night:** the device checks below, plus the 13 Batch 1 checks in REV35 if not done. Anything off -> roll back, then fix on a branch.
+3. **Marcus: bowl the next league session on this version**, then Export Backup and attach it. `backup-check` should show 50 sessions / 155 games plus the new night.
+4. **Claude, after that session:** Batch 4b, then Batch 5 ("Still to do" below), each on its own branch with review and "ship it".
 
 **`CELL_BANDS` (Dec 24, 10-frame rule; `npm run bands -- <file>`):**
 
@@ -67,19 +71,39 @@ Green = his own 27 framed games scoring 180-200; orange = his all-time level (98
 9. History: swipe one row, then another -> the first closes; scrolling closes it.
 10. Look: capsule buttons on cover + open screen; Reference not stretched on the open screen.
 
-## Still open (v2.1) -- each needs the phone, or isn't worth the risk yet
-| Item | Why left |
+## Still to do -- after the next league session (Marcus, Dec 24)
+
+**Batch 4b -- rest of native finish** (needs Marcus's eyes on the Duo)
+| Item | What |
+|---|---|
+| P28 | Sheets follow the finger on drag-down (Edit keeps its discard guard) |
+| P30 | Reference sub-tabs keep scroll and open cards |
+| P31 (rest) | Bigger Reference body text, multiline cue titles |
+| P32 (rest) | History share card built only when sharing; spinner timing |
+| P33 | Native confirms and long-press menus |
+| P34 | Compact date picker |
+| P35 (rest) | Hold the splash until Log is ready |
+| P37 (rest) | Reduce Motion, SeasonMenu label |
+| P38 | Color / size tokens, sliding segmented control |
+
+**Batch 5 -- cleanup**
+| Item | What | Needs |
+|---|---|---|
+| P43 | One session-form builder for Log + Edit | Level 2: fresh backup first |
+| P44 | Split the biggest files | -- |
+| P45 | Dead code, unused JS packages | npm (Claude Code on the PC) |
+| P46 | Small type / date helpers | -- |
+| D3 | Drop expo-image, expo-screen-orientation, expo-web-browser (keep @expo/ui) | next Mac rebuild |
+
+**Left over from Batch 3 -- parked, not scheduled**
+| Item | Why |
 |---|---|
 | P22 compiler bail-outs | Touches the draft / kill-safety code in Log + Log Frames for no speed you'd feel at this size |
 | P23 deferred filter | Would flash All-Time on load; revisit around 500 sessions |
-| P26, P27 (rest) | Not noticeable today |
-| P21 thinning long charts | Game by game still plots every game |
-| P28 drag-to-dismiss sheets, P30 sub-tab scroll, P32 share card, P33 native menus, P34 compact date picker, P35 splash hold | Need eyes on the Duo |
-| P38, P43, P44 | Do as files are touched |
-| P45, P46, D3 | Dead code + unused packages; needs npm (Claude Code on the PC) and the next Mac rebuild |
+| P21 thinning, P26, P27 (rest) | Not noticeable today |
 
 ## Session Notes
 | Session | Phase | Completed | Notes |
 |---|---|---|---|
 | 53 | v2.1 Batches 2, 3, 4a (Claude.ai project cloud session) | Dec 21 | Built on stacked branches `v2.1-batch2` / `3` / `4`; CI green; review PASS WITH WARNINGS, fixed. Not shipped: waiting on cert refresh, export, bands, "ship it". REV36. |
-| 54 | v2.1 backup gate + bands (same chat) | Dec 24 | Export verified (50 / 155 / 176.0), bands re-tuned (`abfe554`), narrow review. Not shipped: waiting on "ship it". |
+| 54 | v2.1 backup gate + bands + ship (same chat) | Dec 24 | Export verified (50 / 155 / 176.0), bands re-tuned (`abfe554`), narrow review. Marcus: "yep ship it" -> `master` @ `7527245`, OTA run 51668470822, update group a2b613df. Batch 4b + Batch 5 scheduled for after the next league session. |
