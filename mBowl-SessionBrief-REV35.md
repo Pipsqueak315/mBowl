@@ -7,6 +7,8 @@
 
 ---
 
+> **Superseded Dec 24:** Batches 2, 3 and 4a shipped (update group a2b613df). The rest of Batch 4 and Batch 5 are still to do, after the next league session. Current state: `mBowl-SessionBrief-REV36.md`.
+
 ## START HERE (Nov 24, 2026, ~21:30) -- v2.1
 
 **Naming (Marcus, Nov 24):** everything after the Nov 24 audit is **v2.1**. Batches 1-5 below are v2.1 Batch 1 ... Batch 5 (no more phase numbers for this work).
@@ -33,10 +35,10 @@
 | Batch | Items | Level |
 |---|---|---|
 | 1 Feel | P39, P1-P12 | 1 -- **built** |
-| 2 Plumbing | P13-P20 (backup cost, parse cache, data-event fan-out, Reference dirty check, note-write debounce) | **2** |
-| 3 Stats + scoring truth | P40-P42 (scorer + Stats math into `src/` with checks, D2 rule + band recalibration from a fresh export), P21-P27 | 1 |
-| 4 Native finish | P28-P38 + D4 capsule buttons | 1 |
-| 5 Cleanup | P43-P46 (+ D3 at the next Mac rebuild) | 1 (P43 L2) |
+| 2 Plumbing | P13-P20 (backup cost, parse cache, data-event fan-out, Reference dirty check, note-write debounce) | **2** -- **shipped Dec 24** |
+| 3 Stats + scoring truth | P40-P42 (scorer + Stats math into `src/` with checks, D2 rule + band recalibration from a fresh export), P21-P27 | 1 -- **shipped Dec 24** (P22, P23, P26 parked) |
+| 4 Native finish | P28-P38 + D4 capsule buttons | 1 -- **part shipped Dec 24; rest after the next league session** |
+| 5 Cleanup | P43-P46 (+ D3 at the next Mac rebuild) | 1 (P43 L2) -- **still to do, after the next league session** |
 
 **Decisions (Marcus, Nov 24):**
 - **D1:** Strike/Spare stays two taps (knock down, then Confirm).
