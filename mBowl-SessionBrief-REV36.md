@@ -1,20 +1,33 @@
 # mBowl -- Session Brief REV36
 **Full spec:** mBowl-SPEC.md. **Audit + item list:** `docs/V2.1-AUDIT.md`. **Rollback:** `docs/ROLLBACK.md`.
 **Older history, hard rules, architecture notes, Mac rebuild steps:** `mBowl-SessionBrief-REV35.md` (still valid; this brief only replaces its START HERE).
-**Last updated:** December 21, 2026 (Mon)
+**Last updated:** December 24, 2026 (Thu)
 
 ---
 
-## START HERE (Dec 21, 2026)
+## START HERE (Dec 24, 2026)
 
-**One-line status:** v2.1 Batches 2, 3 and part of 4 are **BUILT on branch `v2.1-batch4`** (stacked: it contains 2 + 3 + 4a). CI green, independent review PASS WITH WARNINGS, fixes in. **NOT merged, NOT shipped.** `master` = `6e6c21c` (app code `f9c54dd`, Batch 1), live group `65139eb1-2d20-4295-95a2-f5b5657c67d3` = the **rollback target**.
+**One-line status:** v2.1 Batches 2, 3 and part of 4 are **BUILT and READY on branch `v2.1-batch4`** (it contains 2 + 3 + 4a). CI green, two independent reviews PASS WITH WARNINGS (no blockers), backup gate done, color bands re-tuned. **NOT merged, NOT shipped: waiting on Marcus's "ship it".** `master` = `6e6c21c` (app code `f9c54dd`, Batch 1), live group `65139eb1-2d20-4295-95a2-f5b5657c67d3` = the **rollback target**.
+
+**Backup gate (export 2026-12-24 21:09Z):** 50 sessions / 155 games / avg 176.0 / high 253 / 98 framed games / 860 pinned frames / 10 balls / goals 190 + 630. = the Nov 24 baseline (46 / 143) + the 4 league nights 11/28-12/19. No duplicate ids; all 98 framed games re-score to their saved score. Winners 26: 13 nights, 182.5.
 
 **Next, in order:**
-1. **Marcus: iLoader** -> Import IPA `mBowl-2.0.0.ipa` over the existing app (never delete the app first: that deletes the data). Open mBowl.
-2. **Marcus: Settings -> Export Backup**, save a copy off the phone and attach it in the Claude project. It is the Level 2 backup gate AND the data for step 3.
-3. **Claude:** `npm run backup-check -- <file>` (baseline Nov 24: 46 sessions / 143 games / 175.9, plus what was logged since), then `npm run bands -- <file>` -> re-tune `CELL_BANDS` in `components/pages/StatsPage.tsx`. **Do not ship before this:** Opens/game now includes the 10th, so the old bands would show red at Marcus's normal level.
-4. **Marcus: "ship it"** -> Claude fast-forwards `master` to `v2.1-batch4`, confirms it moved, dispatches `ota.yml`, adds the group to ROLLBACK.md.
-5. **Marcus:** open mBowl, swipe closed, reopen. Device checks below, plus the 13 Batch 1 checks in REV35 if not done.
+1. **Marcus: "ship it"** -> Claude fast-forwards `master` to `v2.1-batch4`, confirms it moved, dispatches `ota.yml`, adds the group to ROLLBACK.md.
+2. **Marcus:** open mBowl, swipe closed, reopen. Device checks below, plus the 13 Batch 1 checks in REV35 if not done. Then an Export -> `backup-check` should still say 50 / 155 (plus anything new).
+
+**`CELL_BANDS` (Dec 24, 10-frame rule; `npm run bands -- <file>`):**
+
+| Stat | Orange from | Green from | Was (orange / green) |
+|---|---|---|---|
+| First Ball | 8.6 | 8.9 | same |
+| Strike % | 39 | 46 | 39 / 48 |
+| Doubles % | 36 | 38 | 36 / 42 |
+| Clean % | 8 | 15 | 7 / 20 |
+| Spare % | 61 | 65 | 60 / 67 |
+| Opens/G (lower better) | <= 2.3 | <= 1.9 | 2.2 / 1.6 |
+| Bounce-Back % | 76 | 82 | 75 / 80 |
+
+Green = his own 27 framed games scoring 180-200; orange = his all-time level (98 framed games).
 
 ## What was built (Dec 21)
 
@@ -40,7 +53,7 @@
 
 **Checks:** new `plumbing` (46, real storage + backup code on an in-memory phone in `scripts/checks/stubs/`), `scoring` (29), `stats` (22).
 
-**Review:** PASS WITH WARNINGS. Fixed: default house after a backfilled session; launch backup vs an immediate restore. Open: the bands (step 3).
+**Review:** PASS WITH WARNINGS. Fixed: default house after a backfilled session; launch backup vs an immediate restore. Second narrow pass (Dec 24): PASS WITH WARNINGS, docs only.
 
 ## Device checks (~10 min)
 1. Settings -> Export Backup works; session count right; "backed up today" shows.
@@ -69,3 +82,4 @@
 | Session | Phase | Completed | Notes |
 |---|---|---|---|
 | 53 | v2.1 Batches 2, 3, 4a (Claude.ai project cloud session) | Dec 21 | Built on stacked branches `v2.1-batch2` / `3` / `4`; CI green; review PASS WITH WARNINGS, fixed. Not shipped: waiting on cert refresh, export, bands, "ship it". REV36. |
+| 54 | v2.1 backup gate + bands (same chat) | Dec 24 | Export verified (50 / 155 / 176.0), bands re-tuned (`abfe554`), narrow review. Not shipped: waiting on "ship it". |
