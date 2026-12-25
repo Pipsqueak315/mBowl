@@ -23,7 +23,7 @@ import PocketDiagnosticsTab, {
   DiagnosticsData,
   DEFAULT_DIAGNOSTICS,
 } from '@/components/PocketDiagnosticsTab';
-import { type PatternsData, DEFAULT_PATTERNS } from '@/components/PatternsTab';
+import { type PatternsData, DEFAULT_PATTERNS } from '@/src/referencePatterns';
 import { readReferenceResult, writeReference } from '@/src/storage';
 import { scheduleBackup } from '@/src/backup';
 import { onDataChanged, notifyDataChanged } from '@/src/dataEvents';
@@ -378,13 +378,13 @@ function ReferencePage() {
       return () => { active = false; };
     }, [dataTick]);
 
-  // Update state and ref atomically — prevents stale closure in save()
+  // The ref first, then the state. React may run a setState updater only at the
+  // next render, so a blur right behind the last keystroke could save the text
+  // from before it (A7-6).
   function update(updater: (prev: ReferenceData) => ReferenceData) {
-    setData(prev => {
-      const next = updater(prev);
-      latestData.current = next;
-      return next;
-    });
+    const next = updater(latestData.current);
+    latestData.current = next;
+    setData(next);
   }
 
   function save() {

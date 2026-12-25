@@ -74,7 +74,7 @@ import {
 } from '@/src/v2/liveGame';
 import type { ThrowEntry, Ball, DraftData, Settings, Session, LaneCondition, DrillCounts, DrillTarget } from '@/src/types';
 import { formDateStep, formatDayDate, shouldAskAboutDate, toISODate, weekFor } from '@/src/dates';
-import { draftHasContent, draftHasGameContent } from '@/src/draft';
+import { draftAlreadySaved, draftHasContent, draftHasGameContent, formForInProgress, setOpenForm } from '@/src/draft';
 import { sessionFromLogForm } from '@/src/sessionBuild';
 import {
   CONDITION_SEGMENTS,
@@ -320,6 +320,11 @@ export default function LogPage() {
   // S24: the form as the last render saw it, for an immediate (not debounced)
   // draft write when a Log Frames result lands.
   const latestDraftRef = useRef<DraftData | null>(null);
+  // Review fix (Nov 15): one session id per form, kept across a failed Submit,
+  // so a retry replaces -- never duplicates -- an attempt that may still sit in
+  // AsyncStorage's memory cache. Cleared when the form resets. Kept in
+  // the draft too (A3-6), so a night that is already saved is never offered again.
+  const submitIdRef = useRef<number | null>(null);
   // N17: one-time token for the Log Frames screen this page opened; only a
   // result carrying it is taken (a leftover from before a relaunch is not).
   const openTokenRef = useRef<string | null>(null);
@@ -330,7 +335,17 @@ export default function LogPage() {
   // ---- Mount: load balls + check for draft --------------------------------
   useEffect(() => {
     async function load() {
-      const [balls, draft, settingsData, saved] = await Promise.all([readBalls(), readDraft(), readSettings(), readSessions()]);
+      const [balls, storedDraft, settingsData, saved] = await Promise.all([readBalls(), readDraft(), readSettings(), readSessions()]);
+      let draft = storedDraft;
+      let resumedDate: Date | null = null;
+      let resumedWeek: string | null = null;
+      if (draft && draftAlreadySaved(draft, saved)) {
+        // A3-6: this night is in History already.
+        draft = null;
+        await writeDraft(null);
+        await clearFramesInProgress();
+        notifyDraftChanged();
+      }
       setHistory(saved);
       defaultHouseRef.current = lastHouse(saved);
       setHouse(defaultHouseRef.current);
@@ -341,22 +356,32 @@ export default function LogPage() {
         setPendingDraft(draft);
         setDraftResumeVisible(true);
       } else {
-        // S24: Game 1 was open in Log Frames when the app died, before the form
-        // had anything worth a draft. The fresh form's Game 1 is that game.
-        // Its id becomes the fresh form's Game 1 id, so Log Frames loads it.
+        // S24: a game was open in Log Frames when the app died, before the form
+        // had anything worth a draft. The fresh form takes over that game's id,
+        // so Log Frames loads it.
         // (Any other leftover is left alone: it can only load into its own
         // game id, and a failed draft read must not delete it.)
         // Only when there really is no draft -- a draft that failed to read
-        // must not be replaced by a fresh form's Game 1.
+        // must not be replaced by a fresh form.
         const inProgress = (await draftKeyState()) === 'missing' ? await readFramesInProgress() : null;
-        if (inProgress && inProgress.gameIndex === 0) {
-          setGames((prev) => [{ ...prev[0], id: inProgress.gameId }, ...prev.slice(1)]);
-          setResumeFramesIdx(0);
+        const form = inProgress ? formForInProgress(inProgress) : null;
+        if (inProgress && form) {
+          // A3-4: any game, not only Game 1, and with the night it belongs to.
+          const last = form.rows - 1;
+          setGames(Array.from({ length: form.rows }, (_, i) => (i === last ? { ...makeGame(), id: inProgress.gameId } : makeGame())));
+          setResumeFramesIdx(last);
+          resumedDate = form.date;
+          resumedWeek = form.week;
         }
       }
       // Recalculate week using actual season start now that settings are loaded
       settingsRef.current = settingsData ?? null;
-      setWeek(String(weekFor(new Date(), settingsRef.current)));
+      if (resumedDate) {
+        setDate(resumedDate);
+        dateUserSetRef.current = true;
+        heldForReopenedRef.current = true;
+      }
+      setWeek(resumedWeek ?? String(weekFor(resumedDate ?? new Date(), settingsRef.current)));
     }
     // A3-7: whatever goes wrong above, the page must still start -- without
     // these two, auto-save, Resume and Live game would silently stay off.
@@ -389,6 +414,9 @@ export default function LogPage() {
   // Resume asks the same question for a draft. Same day: only an untouched week
   // suggestion is re-computed (season dates may have changed).
   const dateUserSetRef = useRef(false);
+  // A3-4: the date is held only for the game that was reopened after a kill. If
+  // that game is then thrown away, the empty form is an ordinary one again.
+  const heldForReopenedRef = useRef(false);
   const dateSetAtRef = useRef(Date.now());
   const askingDateRef = useRef(false);
   const liveFormRef = useRef({ hasContent: false, hasPrep: false, blocked: true, date: new Date(), week: '' });
@@ -409,6 +437,7 @@ export default function LogPage() {
     house,
     condition,
     drill,
+    ...(submitIdRef.current !== null ? { submitId: submitIdRef.current } : {}),
   };
   liveFormRef.current = {
     // F7: only game content pins the date; an opponent typed ahead does not.
@@ -535,7 +564,14 @@ export default function LogPage() {
         if (!raw) {
           // Log Frames was left without saving. (A Live game request can have
           // opened the next one already: that token stays.)
-          if (openTokenRef.current === tokenAtFocus) openTokenRef.current = null;
+          if (openTokenRef.current === tokenAtFocus) {
+            openTokenRef.current = null;
+            if (tokenAtFocus !== null && heldForReopenedRef.current) {
+              heldForReopenedRef.current = false;
+              dateUserSetRef.current = false;
+              void refreshFormDate();
+            }
+          }
           return;
         }
         // N17 / F9 (Nov 15): take only the result this page asked for. A
@@ -555,6 +591,7 @@ export default function LogPage() {
           return;
         }
         openTokenRef.current = null;
+        heldForReopenedRef.current = false;
         void AsyncStorage.removeItem(KEYS.FRAME_RESULT);
         // v2.1 (review pass 3): new frames = a new calculated score, so a kept
         // override from before no longer counts.
@@ -582,28 +619,17 @@ export default function LogPage() {
         }
       });
       return () => { active = false; };
-    }, [])
+    }, [refreshFormDate])
   );
+
+  // A3-4: Log Frames stores these with the game in progress.
+  useEffect(() => setOpenForm(date, week), [date, week]);
 
   // ---- Auto-save draft on every form change (debounced 400ms) -------------
   useEffect(() => {
     if (!initialized.current) return;
-    const draft: DraftData = {
-      sessionType,
-      date: date.toISOString(),
-      week,
-      opponent,
-      tournamentName,
-      tournamentFormat,
-      tournamentPattern,
-      madeCut,
-      placement,
-      games,
-      sessionNotes,
-      house,
-      condition,
-      drill,
-    };
+    const draft = latestDraftRef.current; // this render's form
+    if (!draft) return;
     if (draftSaveTimer.current) clearTimeout(draftSaveTimer.current);
     draftSaveTimer.current = setTimeout(() => {
       // Only persist a draft the user has actually put content into. Skipping an
@@ -640,6 +666,7 @@ export default function LogPage() {
   // ---- Helpers ------------------------------------------------------------
 
   const pickDate = (picked: Date) => {
+    heldForReopenedRef.current = false;
     dateUserSetRef.current = true; // S19: never auto-move a picked date
     setDate(picked);
     setWeek(String(weekFor(picked, settingsRef.current)));
@@ -795,6 +822,7 @@ export default function LogPage() {
     }
     dateUserSetRef.current = pinned;
     dateSetAtRef.current = now.getTime();
+    submitIdRef.current = d.submitId ?? null; // a Submit that failed: the retry is the same session
     setSessionType(d.sessionType);
     setDate(moveToToday ? now : saved);
     setWeek(moveToToday ? String(weekFor(now, settingsRef.current)) : d.week ?? '');
@@ -849,10 +877,6 @@ export default function LogPage() {
   // S18: Submit is in flight. A second tap during the awaits below would build
   // a second session (new Date.now() id) and save the same night twice.
   const submittingRef = useRef(false);
-  // Review fix (Nov 15): one session id per form, kept across a failed Submit,
-  // so a retry replaces -- never duplicates -- an attempt that may still sit in
-  // AsyncStorage's memory cache. Cleared when the form resets.
-  const submitIdRef = useRef<number | null>(null);
 
   // On SUCCESS the guard stays set until this page is focused again (cleared
   // in the Live/focus effect below): a second tap can land after the save but
@@ -943,6 +967,11 @@ export default function LogPage() {
       clearTimeout(draftSaveTimer.current);
       draftSaveTimer.current = null;
     }
+    // A3-6: the draft on disk gets this night's id BEFORE the session is saved,
+    // so whatever happens next, the two can be told to be the same night.
+    // Best effort: a phone that can't write this fails the save below too.
+    const draft: DraftData = { ...(latestDraftRef.current as DraftData), games, submitId: session.id as number };
+    await writeDraft(draft);
     // S22: writeSessions reports failure now (disk full, storage error). On a
     // failed write the session is NOT saved: keep the form, put the draft back
     // on disk (its pending auto-save was just disarmed above), and say so --
@@ -951,22 +980,6 @@ export default function LogPage() {
     const saved = await writeSessions([session, ...others]);
     if (!saved) {
       void revertSessionsCache(others);
-      const draft: DraftData = {
-        sessionType,
-        date: date.toISOString(),
-        week,
-        opponent,
-        tournamentName,
-        tournamentFormat,
-        tournamentPattern,
-        madeCut,
-        placement,
-        games,
-        sessionNotes,
-        house,
-        condition,
-        drill,
-      };
       await writeDraft(draft);
       notifyDraftChanged();
       Alert.alert(

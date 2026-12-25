@@ -51,8 +51,7 @@ for (const file of files) {
   }
 
   // 3d. A ScrollView that sets one keyboard prop sets all three.
-  // (PatternsTab is hidden: it is gone once its defaults move, v2.1 Phase 2.)
-  if (r !== 'components/PatternsTab.tsx') for (const m of src.matchAll(/<ScrollView\b[\s\S]*?>\n/g)) {
+  for (const m of src.matchAll(/<ScrollView\b[\s\S]*?>\n/g)) {
     const has = ['keyboardShouldPersistTaps="handled"', 'automaticallyAdjustKeyboardInsets', 'keyboardDismissMode="interactive"'].filter((p) => m[0].includes(p));
     check(has.length === 0 || has.length === 3, `a ScrollView in ${r} has all three keyboard props`, `only ${has.join(', ')}`);
   }

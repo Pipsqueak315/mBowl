@@ -24,6 +24,7 @@ import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-na
 
 import type { FrameData, ThrowEntry } from '@/src/types';
 import { KEYS, readFramesInProgress, writeFramesInProgress, clearFramesInProgress } from '@/src/storage';
+import { currentOpenForm } from '@/src/draft';
 import { warnIfDraftNotSaved } from '@/src/draftWarning';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import ScalePressable from '@/components/ScalePressable';
@@ -659,6 +660,7 @@ function LogFramesBody() {
           gameId,
           frames,
           updatedAt: new Date().toISOString(),
+          ...currentOpenForm(), // A3-4: which night this is
         }).then(warnIfDraftNotSaved); // A10-11
       };
       if (noteOnly) {

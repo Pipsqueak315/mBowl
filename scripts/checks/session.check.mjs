@@ -5,7 +5,8 @@
 import { readFileSync } from 'node:fs';
 import { check, eq, done, pins } from './lib.mjs';
 import { editFormOf, sessionFromEdit, sessionFromLogForm } from '../../src/sessionBuild.ts';
-import { draftHasContent, draftHasGameContent } from '../../src/draft.ts';
+import { currentOpenForm, draftAlreadySaved, draftHasContent, draftHasGameContent, formForInProgress, setOpenForm } from '../../src/draft.ts';
+import { toISODate } from '../../src/dates.ts';
 import { throwEntriesToFrameData } from '../../src/scoring.ts';
 import { emptyDrill } from '../../src/extras.ts';
 import { SEED_SESSIONS } from '../../src/seeds.js';
@@ -73,5 +74,16 @@ eq(both({ condition: 'fresh' }), [true, false], 'so are the lanes');
 eq(both({ drill }), [true, true], 'a drill shot is bowling');
 eq(both({ sessionNotes: 'x' }), [true, true], 'so are session notes');
 for (const over of [{ score: '1' }, { ball: 'A' }, { notes: 'x' }, { frames }, { speed: '16' }]) eq(both({ games: [game(over)] }), [true, true], `a game's ${Object.keys(over)[0]} is bowling`);
+
+// A3-6: a night that is saved is never offered again
+eq([draftAlreadySaved(draft({ submitId: 7 }), [{ id: 7 }]), draftAlreadySaved(draft({ submitId: 7 }), [{ id: 8 }]), draftAlreadySaved(draft(), [{ id: 7 }])], [true, false, false], 'only a draft whose own id is saved is a leftover');
+
+// A3-4: a game in progress with no draft
+setOpenForm(new Date(2026, 11, 12, 20), '14');
+const back = formForInProgress({ gameIndex: 2, ...currentOpenForm() });
+eq([back.rows, toISODate(back.date), back.week], [3, '2026-12-12', '14'], 'game 3 comes back in row 3, on its own night');
+eq(formForInProgress({ gameIndex: 0 }), { rows: 1, date: null, week: null }, 'saved by an older version: today, as before');
+eq(formForInProgress({ gameIndex: 0, formDate: 'x', formWeek: '3' }), { rows: 1, date: null, week: null }, 'a bad date is ignored, with its week');
+eq(formForInProgress({ gameIndex: 5000 }), null, 'a nonsense index is left alone');
 
 done('session');

@@ -210,7 +210,6 @@ mBowl/
 │   ├── EditSessionModal.tsx     — session edit sheet (buildSession shared builder)
 │   ├── SignalsTab.tsx           — Reference: Signals sub-tab
 │   ├── PocketDiagnosticsTab.tsx — Reference: Pocket Diagnostics sub-tab
-│   ├── PatternsTab.tsx          — Reference: Patterns sub-tab (hidden since Nov 15; data kept)
 │   ├── PinDeck.tsx              — visual pin deck input component
 │   ├── FrameGrid.tsx            — shared mini-scorecard (compact | full)
 │   ├── TabStack.tsx             — per-tab native stack + header (title, Settings gear via setOptions)
@@ -232,6 +231,10 @@ mBowl/
 │   ├── referenceContent.ts  — Phase 30B: right-handed Reference text v2
 │   ├── referenceUpgrade.ts  — Phase 30B: one-time REFERENCE upgrade (referenceVersion)
 │   ├── extras.ts            — Phase 31B: miss tags, line/speed/switch, house/condition, drill, ball wear, recap, CSV
+│   ├── referencePatterns.ts — Reference: default pattern text (not shown; data kept)
+│   ├── launch.ts            — v2.1: first-launch restore / seeds + shadow recovery (from _layout.tsx)
+│   ├── draft.ts             — v2.1: the Log form's draft rules
+│   ├── sessionBuild.ts      — v2.1: what Submit and Edit save (both forms -> Session)
 │   ├── framesParam.ts       — N23: safe frames route param
 │   ├── pinLayout.ts         — N9: the one PIN_ROWS
 │   ├── frames.ts            — v2.1 D2: the ONE strike / spare / open rule (10 frames, fill balls don't count)

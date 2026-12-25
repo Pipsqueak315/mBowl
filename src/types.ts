@@ -141,4 +141,7 @@ export type DraftData = {
   house?: string;
   condition?: LaneCondition | null;
   drill?: DrillCounts | null;
+  // A3-6 (v2.1 Phase 2): the id Submit gave this night, once it was tapped. If a
+  // session with that id is already saved, the draft is a leftover.
+  submitId?: number;
 };
