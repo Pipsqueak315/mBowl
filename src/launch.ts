@@ -17,6 +17,8 @@ import {
   readReferenceResult,
   writeReference,
   isValidSessionArray,
+  readRaw,
+  holdAsUnreadable,
   isBallArray,
   KEYS,
 } from './storage';
@@ -135,20 +137,29 @@ export async function initStorage(): Promise<LaunchResult> {
   if (sessionsRead.value.length === 0) {
     try {
       let shadow: Session[] = [];
-      try {
-        const parsed: unknown = JSON.parse((await AsyncStorage.getItem(KEYS.SESSIONS_BACKUP)) ?? 'null');
-        if (isValidSessionArray(parsed)) shadow = parsed;
-      } catch (e) {
-        console.error('[storage] sessions shadow unreadable', e);
+      const shadowRead = await readRaw(KEYS.SESSIONS_BACKUP);
+      if (shadowRead.status === 'ok') {
+        try {
+          const parsed: unknown = JSON.parse(shadowRead.raw);
+          if (isValidSessionArray(parsed)) shadow = parsed;
+        } catch (e) {
+          console.error('[storage] sessions shadow is not usable', e);
+        }
       }
       let list = shadow;
       const gone = sessionsRead.status !== 'ok';
-      // No shadow either: the file alone is used only when the key is really gone.
-      if (gone && (shadow.length > 0 || sessionsRead.status === 'missing')) {
+      // No shadow either: the file alone is used only when both are really gone --
+      // a shadow that failed to read may hold a newer night, so wait for the next
+      // launch instead of writing over it.
+      if (gone && (shadow.length > 0 || (sessionsRead.status === 'missing' && shadowRead.status !== 'error'))) {
         const have = new Set(shadow.map((s) => String(s.id)));
         list = [...shadow, ...(await mainFileParts()).sessions.filter((s) => !have.has(String(s.id)))];
       }
-      if (list.length > 0 && (await writeSessions(list))) {
+      if (gone && shadowRead.status === 'error') holdAsUnreadable(KEYS.SESSIONS);
+      if (list.length > 0 && !(await writeSessions(list))) {
+        // Disk full: nothing may be submitted over the gap until this has worked.
+        holdAsUnreadable(KEYS.SESSIONS);
+      } else if (list.length > 0) {
         recovered = true;
         console.warn('[mBowl] sessions restored from backup');
         if (gone) {

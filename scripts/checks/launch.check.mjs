@@ -104,4 +104,13 @@ eq(store.get(K.SETTINGS), '{"targetAverage":200}', 'never after a failed read');
 r = await launch(alive, { [MAIN]: { text: JSON.stringify({ sessions: [session(1)], balls: [], settings: { seasonStart: null, seasonEnd: null }, reference: {} }), mtime: 5 } });
 eq([store.has(K.SETTINGS), r.recovered], [false, false], 'nothing worth having in the file: nothing written');
 
+// Recovery that can't finish must not leave "missing" behind for a Submit
+disk.failWrites.add(K.SESSIONS);
+r = await launch({ ...seeded, [K.SESSIONS_BACKUP]: list(1, 2) }, { [MAIN]: backup(1, 2) });
+disk.failWrites.clear();
+eq([r.recovered, (await S.readSessionsResult()).status], [false, 'error'], 'disk full during recovery: sessions count as unreadable, not as none');
+disk.failReads.add(K.SESSIONS_BACKUP);
+r = await launch({ ...seeded, [K.SESSIONS_BACKUP]: list(4, 3) }, { [MAIN]: backup(3) });
+eq([r.ids, JSON.parse(store.get(K.SESSIONS_BACKUP)).length, (await S.readSessionsResult()).status], [null, 2, 'error'], 'a shadow that fails to read is never written over by an older file');
+
 done('launch');

@@ -85,6 +85,12 @@ export function isPlainObject(data: unknown): data is Record<string, unknown> {
 // value again or something was written to it.
 const failedReads = new Set<string>();
 
+/** Launch recovery found data for this key but could not write it. Until the next
+ *  launch, "missing" must not mean "free to write over". */
+export function holdAsUnreadable(key: string): void {
+  failedReads.add(key);
+}
+
 // A7-8 (v2.1 Phase 2): the text each of these keys last held for sure. A failed
 // write puts it back, because iOS keeps serving the value that never reached
 // the disk. Sessions have their own (revertSessionsCache); the draft and the
