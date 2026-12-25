@@ -22,7 +22,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { Text, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 import ReanimatedSwipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
-import * as Haptics from 'expo-haptics';
+import { haptic } from '@/src/haptics';
 import { color, motion } from '@/src/v2/theme';
 
 export type SwipeAction = {
@@ -140,7 +140,7 @@ function Actions({
             accessibilityRole="button"
             accessibilityLabel={a.label}
             onPress={() => {
-              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              haptic.tap();
               close();
               a.onPress();
             }}

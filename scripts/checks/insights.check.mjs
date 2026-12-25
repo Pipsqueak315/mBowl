@@ -10,7 +10,7 @@ const fr = throws => ({ throws, note: null, throwNotes: {} });
 const session = (games, id = 1) => ({
   id, type: 'league', date: '2026-10-01', week: 1, opponent: null, name: null, format: null,
   pattern: null, madeCut: null, placement: null, notes: null,
-  games: games.map((g, i) => ({ game: i + 1, score: g.score ?? null, ball: null, frames: g.frames, notes: null })),
+  games: games.map((g, i) => ({ game: i + 1, score: g.score ?? 150, ball: null, frames: g.frames, notes: null })),
 });
 
 // --- Tilt cost ------------------------------------------------------------
@@ -107,6 +107,16 @@ const session = (games, id = 1) => ({
   };
   near(pinsPerMissedSpare(leak), 56 / 5, 'recipe: pins per COSTED missed spare');
   eq(pinsPerMissedSpare({ single: { attempts: 1, made: 1, pinsLost: 0, costed: 0 }, multi: { attempts: 0, made: 0, pinsLost: 0, costed: 0 } }), null, 'recipe: no misses → null');
+}
+
+// A5-1: three washout shapes are one "Washout" for the cards.
+{
+  const leaves = [
+    { name: '1-2-10', count: 2, converted: 1, isWashout: true }, { name: '10 Pin', count: 3, converted: 3, isWashout: false },
+    { name: '1-2-4-10', count: 1, converted: 0, isWashout: true }, { name: '1-3-7', count: 2, converted: 0, isWashout: true },
+  ];
+  const top = topLeaveFixes(leaves, [{ name: 'Washout', fix: 'move' }, { name: 'Ringing 10 pin', fix: 'speed' }], 3);
+  eq(top.map((f) => [f.leave, f.count, f.converted, Math.round(f.sharePct)]), [['Washout', 5, 1, 63], ['10 Pin', 3, 3, 38]], 'washout shapes add up on the card');
 }
 
 done('insights');

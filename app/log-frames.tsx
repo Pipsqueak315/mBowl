@@ -24,6 +24,7 @@ import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-na
 
 import type { FrameData, ThrowEntry } from '@/src/types';
 import { KEYS, readFramesInProgress, writeFramesInProgress, clearFramesInProgress } from '@/src/storage';
+import { warnIfDraftNotSaved } from '@/src/draftWarning';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import ScalePressable from '@/components/ScalePressable';
 import PinDeck from '@/components/PinDeck';
@@ -658,7 +659,7 @@ function LogFramesBody() {
           gameId,
           frames,
           updatedAt: new Date().toISOString(),
-        });
+        }).then(warnIfDraftNotSaved); // A10-11
       };
       if (noteOnly) {
         noteWriteRef.current = { write, timer: setTimeout(flushNoteWrite, 300) };

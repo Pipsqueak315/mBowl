@@ -15,7 +15,8 @@ import {
   ActionSheetIOS,
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import * as Haptics from 'expo-haptics';
+import * as Updates from 'expo-updates';
+import Constants from 'expo-constants';
 import { haptic } from '@/src/haptics';
 import { readSettingsResult, writeSettings, readBallsResult, writeBalls, readSessionsResult } from '@/src/storage';
 import {
@@ -27,9 +28,14 @@ import {
   restoreFromPickedJson,
   lastBackupAt,
   exportCsv,
+  inspectBackupFile,
 } from '@/src/backup';
+import { readCertExpiry, restartCertReminder } from '@/src/notifications';
+import { confirmDestructive } from '@/src/confirm';
+import DateRow from '@/components/v2/DateRow';
+import EditableField from '@/components/v2/EditableField';
 import { readSessions } from '@/src/storage';
-import { ballWear, sessionsToCsv } from '@/src/extras';
+import { ballWear, gamesSince, sessionsToCsv } from '@/src/extras';
 import type { Session } from '@/src/types';
 import { notifyDataChanged } from '@/src/dataEvents';
 import { formatShortDate, parseISODate, toISODate } from '@/src/dates';
@@ -37,13 +43,20 @@ import StrengthDots from '@/components/v2/StrengthDots';
 import ScalePressable from '@/components/ScalePressable';
 import SegmentedControl from '@/components/v2/SegmentedControl';
 import type { Settings, Ball, Season } from '@/src/types';
-import { getSeasons, resolveSeasonRanges } from '@/src/seasons';
+import { getSeasons, newlyOutside, resolveSeasonRanges } from '@/src/seasons';
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-type Props = { onClose: () => void };
+type Props = {
+  onClose: () => void;
+  /** Set here, called by SettingsSheet when the sheet is dragged down: saves
+   *  whatever is still open in a field, then closes. Done does the same. */
+  requestCloseRef: { current: () => void };
+  /** True while a season is half edited: the sheet can't be dragged away. */
+  onLockChange: (locked: boolean) => void;
+};
 
 // ---------------------------------------------------------------------------
 // Sub-components: strength dots
@@ -126,10 +139,29 @@ function healthLine(sessions: Session[], backupAt: string | null): string {
       ? `backed up today ${d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`
       : `backed up ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
   }
-  return `${sessions.length} sessions · ${games} games · ${framed} with frames · ${backed}`;
+  return `${sessionsAndGames(sessions.length, games)} · ${framed} with frames · ${backed}`;
 }
 
-export default function SettingsContent({ onClose }: Props) {
+// A8-13: which version and update this phone is running, to check an update or a
+// rollback arrived. It's the update's own ID, not the group ID of the OTA run.
+function versionLine(): string {
+  const version = Constants.expoConfig?.version ?? Updates.runtimeVersion ?? '';
+  if (Updates.isEmbeddedLaunch || !Updates.updateId) return `mBowl ${version} · as installed`;
+  const made = Updates.createdAt
+    ? ` · ${Updates.createdAt.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+    : '';
+  return `mBowl ${version} · update ${Updates.updateId.slice(0, 8)}${made}`;
+}
+
+const sessionsAndGames = (sessions: number, games: number) =>
+  `${sessions} session${sessions === 1 ? '' : 's'} · ${games} game${games === 1 ? '' : 's'}`;
+
+const whenText = (iso: string | null) =>
+  iso
+    ? new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+    : 'unknown date';
+
+export default function SettingsContent({ onClose, requestCloseRef, onLockChange }: Props) {
   const [settings, setSettings] = useState<Settings>({});
   // Export in flight — ignores a second tap so two share sheets can't stack.
   const [exporting, setExporting] = useState(false);
@@ -152,7 +184,6 @@ export default function SettingsContent({ onClose }: Props) {
   // distinguishes an append from an in-place replace. Delete is edit-only.
   const [seasonDraft, setSeasonDraft] = useState<Season | null>(null);
   const [seasonDraftIsNew, setSeasonDraftIsNew] = useState(false);
-  const [showSeasonStartPicker, setShowSeasonStartPicker] = useState(false);
 
   // F5 (Nov 15): whether each key read back cleanly when the sheet loaded. A
   // read that failed or came back corrupt shows defaults (empty seasons, no
@@ -167,12 +198,20 @@ export default function SettingsContent({ onClose }: Props) {
   // through saveBallsData like every other ball change).
   const [sessionsForStats, setSessionsForStats] = useState<Session[]>([]);
   const [backupAt, setBackupAt] = useState<string | null>(null);
+  // A9-16: false until both reads are in -- the first frame used to say
+  // "0 sessions · no backup file yet" and "No balls in roster".
+  const [healthLoaded, setHealthLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  // S7: undefined = still reading, null = this build has no readable date.
+  const [certEnds, setCertEnds] = useState<Date | null | undefined>(undefined);
+  useEffect(() => { void readCertExpiry().then(setCertEnds); }, []);
   const [exportingCsv, setExportingCsv] = useState(false);
   const [careEdit, setCareEdit] = useState<{ ballId: string; field: 'resurfacedOn' | 'oilExtractedOn'; date: Date } | null>(null);
   async function loadHealth() {
     const [saved, at] = await Promise.all([readSessions(), lastBackupAt()]);
     setSessionsForStats(saved);
     setBackupAt(at);
+    setHealthLoaded(true);
   }
   useEffect(() => { void loadHealth(); }, []);
 
@@ -230,6 +269,7 @@ export default function SettingsContent({ onClose }: Props) {
       setBalls(b.value);
       lastSavedSettings.current = s.value;
       lastSavedBalls.current = b.value;
+      setLoaded(true);
     })();
     return () => { active = false; };
   }, []);
@@ -286,6 +326,46 @@ export default function SettingsContent({ onClose }: Props) {
     scheduleBackup();
   }
 
+  // S3: "Restore from backup" puts back the automatic file, and that file is
+  // rewritten after every save -- so it normally equals what's on the phone. It
+  // used to say "Your data has been restored" to someone undoing a delete, with
+  // the session still gone. Now it says what the file holds and what undoes what.
+  async function startRestoreFromBackup() {
+    if (restoring) return;
+    const file = await inspectBackupFile();
+    if ('error' in file) {
+      Alert.alert("Couldn't restore", file.error);
+      return;
+    }
+    const { sessions, games, exportedAt } = file.summary;
+    Alert.alert(
+      'Restore from backup?',
+      `The automatic backup: ${sessionsAndGames(sessions, games)}, saved ${whenText(exportedAt)}.\n\nIt is updated after every change, so it only helps when something on the phone looks damaged. To undo a delete, use Restore from file… and pick a copy in On My iPhone → mBowl → Backups. A changed session only has the daily copies there.\n\nThis replaces all data on the phone. What's on it now is kept in Backups first.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Restore',
+          style: 'destructive',
+          onPress: async () => {
+            setRestoring(true);
+            try {
+              const result = await restoreBackup();
+              if (result.success) {
+                await loadData();
+                haptic.success();
+                Alert.alert('Backup restored', `The phone now has the ${sessionsAndGames(sessions, games)} from that backup.`);
+              } else {
+                Alert.alert("Couldn't restore", result.error ?? 'Something went wrong. Nothing was changed.');
+              }
+            } finally {
+              setRestoring(false);
+            }
+          },
+        },
+      ]
+    );
+  }
+
   // A7: Restore from file… -- pick a backup .json, show what's in it, confirm.
   const pickingRef = useRef(false);
   async function startRestoreFromFile() {
@@ -308,12 +388,9 @@ export default function SettingsContent({ onClose }: Props) {
       return;
     }
     const { sessions, games, exportedAt } = summary.summary;
-    const when = exportedAt
-      ? new Date(exportedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
-      : 'unknown date';
     Alert.alert(
       'Restore from this file?',
-      `${picked.name}\n${sessions} sessions · ${games} games · exported ${when}\n\nThis replaces ALL data on the phone (sessions, balls, settings, reference). What's on the phone now is kept as a copy in Files → mBowl → Backups first.`,
+      `${picked.name}\n${sessionsAndGames(sessions, games)} · saved ${whenText(exportedAt)}\n\nThis replaces ALL data on the phone (sessions, balls, settings, reference). What's on the phone now is kept as a copy in Files → mBowl → Backups first.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -325,7 +402,7 @@ export default function SettingsContent({ onClose }: Props) {
               const result = await restoreFromPickedJson(picked.json);
               if (result.success) {
                 await loadData();
-                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                haptic.success();
                 Alert.alert(
                   'Backup restored',
                   `${sessions} sessions restored. If anything still looks out of date, close and reopen the app.`
@@ -350,22 +427,46 @@ export default function SettingsContent({ onClose }: Props) {
     saveBallsData(balls.map(b => (b.id === id ? { ...b, active: !b.active } : b)));
   }
 
+  // The one open rename. A blur, the keyboard's Done and closing the sheet can
+  // all commit it; only the first one does.
+  const renamingRef = useRef<string | null>(null);
+
   function startRename(ball: Ball) {
     // v2.1 P1 (review W2): a tap on another ball's name now lands while the
     // first rename is still open -- commit that one first, or its input
     // unmounts before its onBlur can save the new name.
-    if (editingBallId && editingBallId !== ball.id) commitRename(editingBallId);
+    if (editingBallId && editingBallId !== ball.id) void commitRename(editingBallId);
+    renamingRef.current = ball.id;
     setEditingBallId(ball.id);
     setEditingBallName(ball.name);
   }
 
-  function commitRename(id: string) {
-    const trimmed = editingBallName.trim();
-    if (trimmed) {
-      saveBallsData(balls.map(b => (b.id === id ? { ...b, name: trimmed } : b)));
-    }
+  async function commitRename(id: string): Promise<void> {
+    if (renamingRef.current !== id) return;
+    renamingRef.current = null;
+    const name = editingBallName.trim();
     // Only close this ball's field (a late blur must not close the next one).
     setEditingBallId(cur => (cur === id ? null : cur));
+    const old = ballsRef.current.find(b => b.id === id)?.name;
+    if (!name || !old || name === old) return;
+    // S13: games store the ball's NAME, so a rename starts a new ball as far as
+    // Stats, Ball care and "Start here" are concerned. Say so before doing it.
+    const games = gamesSince(sessionsForStats, old, '');
+    if (games > 0) {
+      const go = await new Promise<boolean>(resolve =>
+        Alert.alert(
+          `Rename "${old}"?`,
+          `${games} saved game${games === 1 ? '' : 's'} keep${games === 1 ? 's' : ''} the old name. Stats will show two balls, and Ball care and "Start here" begin again for "${name}". Renaming it back undoes this.`,
+          [
+            { text: 'Keep old name', style: 'cancel', onPress: () => resolve(false) },
+            { text: 'Rename', onPress: () => resolve(true) },
+          ],
+          { cancelable: false },
+        )
+      );
+      if (!go) return;
+    }
+    await saveBallsData(ballsRef.current.map(b => (b.id === id ? { ...b, name } : b)));
   }
 
   function changeStrength(id: string, value: number) {
@@ -376,6 +477,11 @@ export default function SettingsContent({ onClose }: Props) {
   function addBall() {
     const trimmed = newBallName.trim();
     if (!trimmed) return;
+    // S13: two balls with one name would share every game.
+    if (balls.some(b => b.name.trim().toLowerCase() === trimmed.toLowerCase())) {
+      Alert.alert('Already in your roster', `There is already a ball called "${trimmed}". Give this one a different name.`);
+      return;
+    }
     const newBall: Ball = {
       id: String(Date.now()),
       name: trimmed,
@@ -385,6 +491,7 @@ export default function SettingsContent({ onClose }: Props) {
     };
     const updated = [...balls, newBall].sort((a, b) => a.strength - b.strength);
     saveBallsData(updated);
+    animateNextLayout();
     setNewBallName('');
     setNewBallStrength(3);
     setAddingBall(false);
@@ -406,27 +513,52 @@ export default function SettingsContent({ onClose }: Props) {
     return id;
   }
 
+  // What the open editor started from: a changed one is never dropped silently.
+  const seasonOpenedRef = useRef<string>('');
+  const seasonDirty = seasonDraft !== null && JSON.stringify(seasonDraft) !== seasonOpenedRef.current;
+  useEffect(() => { onLockChange(seasonDirty); }, [seasonDirty, onLockChange]);
+
   function openAddSeason() {
+    animateNextLayout();
     setSeasonDraftIsNew(true);
-    setShowSeasonStartPicker(false);
-    setSeasonDraft({ id: '', label: '', short: '', start: toISODate(new Date()) });
+    const blank = { id: '', label: '', short: '', start: toISODate(new Date()) };
+    seasonOpenedRef.current = JSON.stringify(blank);
+    setSeasonDraft(blank);
   }
 
   function openEditSeason(season: Season) {
+    animateNextLayout();
     setSeasonDraftIsNew(false);
-    setShowSeasonStartPicker(false);
+    seasonOpenedRef.current = JSON.stringify(season);
     setSeasonDraft({ ...season });
   }
 
   function closeSeasonEditor() {
+    animateNextLayout();
     setSeasonDraft(null);
-    setShowSeasonStartPicker(false);
   }
 
-  function saveSeasonDraft() {
-    if (!seasonDraft) return;
+  // V4-1: one warning for both ways nights can fall outside every season.
+  function outsideNote(after: Season[]): string {
+    const n = newlyOutside(sessionsForStats.map(s => s.date), getSeasons(settings), after);
+    if (n === 0) return '';
+    const first = resolveSeasonRanges(after)[0];
+    return `${n} session${n === 1 ? '' : 's'} before ${formatShortDate(first.start)} will only show under All-Time.`;
+  }
+
+  /** Returns true when the season was saved. */
+  async function saveSeasonDraft(): Promise<boolean> {
+    if (!seasonDraft) return true;
     const label = seasonDraft.label.trim();
-    if (!label || !seasonDraft.start) return;
+    if (!label || !seasonDraft.start) {
+      Alert.alert('Name the season', 'A season needs a name before it can be saved.');
+      return false;
+    }
+    const clash = getSeasons(settings).find(s => s.start === seasonDraft.start && (seasonDraftIsNew || s.id !== seasonDraft.id));
+    if (clash) {
+      Alert.alert('Same start date', `"${clash.label}" already starts on ${formatShortDate(clash.start)}. Two seasons can't start on the same day.`);
+      return false;
+    }
     const short = seasonDraft.short.trim() || label;
     // Phase 29: optional league-week count (Path to goal). Blank = not set.
     const weeks = typeof seasonDraft.weeks === 'number' && seasonDraft.weeks > 0 ? seasonDraft.weeks : null;
@@ -442,9 +574,20 @@ export default function SettingsContent({ onClose }: Props) {
       );
     }
     updated.sort((a, b) => a.start.localeCompare(b.start));
+    const outside = outsideNote(updated);
+    if (outside) {
+      const go = await new Promise<boolean>(resolve =>
+        Alert.alert('Move the start date?', `${outside} Nothing is deleted; moving the date back undoes it.`, [
+          { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+          { text: 'Save', onPress: () => resolve(true) },
+        ], { cancelable: false })
+      );
+      if (!go) return false;
+    }
     haptic.tap();
-    saveSettingsData({ ...settings, seasons: updated });
+    void saveSettingsData({ ...latestSettingsRef.current, seasons: updated });
     closeSeasonEditor();
+    return true;
   }
 
   function deleteSeasonDraft() {
@@ -454,24 +597,38 @@ export default function SettingsContent({ onClose }: Props) {
       Alert.alert("Can't delete this season", 'At least one season must remain.');
       return;
     }
-    Alert.alert(
-      'Delete season?',
-      `"${seasonDraft.label}" will be removed. Sessions are never deleted — they will fall into the adjacent season.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            const updated = current.filter(s => s.id !== seasonDraft.id);
-            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-            saveSettingsData({ ...settings, seasons: updated });
-            closeSeasonEditor();
-          },
-        },
-      ],
-    );
+    const updated = current.filter(s => s.id !== seasonDraft.id);
+    // A7-3: a season's nights join the season BEFORE it, so the first season's
+    // have nowhere to go.
+    const outside = outsideNote(updated);
+    confirmDestructive({
+      title: `Delete "${seasonDraft.label}"?`,
+      message: `${outside || 'Its sessions join the season before it.'} No session is deleted.`,
+      action: 'Delete season',
+      onConfirm: () => {
+        void saveSettingsData({ ...latestSettingsRef.current, seasons: updated });
+        closeSeasonEditor();
+      },
+    });
   }
+
+  // Every way out of Settings (A7-5): save what is still open in a field first.
+  // A half-edited season is asked about.
+  async function requestClose() {
+    Keyboard.dismiss();
+    flushGoals();
+    if (renamingRef.current) await commitRename(renamingRef.current);
+    if (!seasonDirty) {
+      onClose();
+      return;
+    }
+    Alert.alert('Save this season?', 'You changed a season and have not saved it.', [
+      { text: 'Keep editing', style: 'cancel' },
+      { text: "Don't save", style: 'destructive', onPress: onClose },
+      { text: 'Save', onPress: () => void saveSeasonDraft().then(ok => { if (ok) onClose(); }) },
+    ]);
+  }
+  requestCloseRef.current = () => void requestClose();
 
   // ---------------------------------------------------------------------------
   // Render
@@ -497,73 +654,46 @@ export default function SettingsContent({ onClose }: Props) {
           style={styles.addBallInput}
           value={seasonDraft.short}
           onChangeText={t => setSeasonDraft(d => (d ? { ...d, short: t } : d))}
-          placeholder="Short label (for pills, e.g. Winners 25)"
+          placeholder="Short name for the season menu, e.g. Winners 25"
           placeholderTextColor="#48484A"
           returnKeyType="done"
           autoCorrect={false}
           maxLength={16}
         />
-        <TouchableOpacity activeOpacity={0.6}
-          style={styles.fieldRow}
-          onPress={() => {
-            Keyboard.dismiss(); // v2.1 P1
-            animateNextLayout();
-            setShowSeasonStartPicker(v => !v);
-          }}
-        >
-          <Text style={styles.fieldLabel}>Start Date</Text>
-          <Text style={seasonDraft.start ? styles.valueSet : styles.valueDim}>
-            {formatShortDate(seasonDraft.start, 'Not set')}
-          </Text>
-        </TouchableOpacity>
-        {showSeasonStartPicker && (
-          <View style={styles.pickerWrap}>
-            <TouchableOpacity activeOpacity={0.6}
-              style={styles.pickerDoneRow}
-              onPress={() => setShowSeasonStartPicker(false)}
-            >
-              <Text style={styles.pickerDoneText}>Done</Text>
-            </TouchableOpacity>
-            <DateTimePicker
-              value={parseISODate(seasonDraft.start)}
-              mode="date"
-              display="spinner"
-              onChange={(_e, d) => {
-                if (d) setSeasonDraft(prev => (prev ? { ...prev, start: toISODate(d) } : prev));
-              }}
-              textColor="#FFFFFF"
-              style={styles.datePicker}
-            />
-          </View>
-        )}
+        <DateRow
+          label="Start date"
+          value={parseISODate(seasonDraft.start)}
+          onPick={d => setSeasonDraft(prev => (prev ? { ...prev, start: toISODate(d) } : prev))}
+          labelStyle={styles.fieldLabel}
+        />
         {/* Phase 29: season length for Path to goal on Stats. Saved with the
             season (Save below), so no blur-save path. */}
-        <View style={[styles.fieldRow, styles.weeksRow]}>
-          <Text style={styles.fieldLabel}>League Weeks</Text>
-          <TextInput
-            style={[styles.goalInput, styles.weeksInput]}
-            value={seasonDraft.weeks != null ? String(seasonDraft.weeks) : ''}
-            onChangeText={v => {
-              const digits = v.replace(/[^0-9]/g, '');
-              setSeasonDraft(d =>
-                d ? { ...d, weeks: digits === '' ? null : Math.min(99, parseInt(digits, 10)) } : d,
-              );
-            }}
-            keyboardType="number-pad"
-            placeholder="—"
-            placeholderTextColor="#48484A"
-            maxLength={2}
-            returnKeyType="done"
-            accessibilityLabel="League weeks in this season"
-          />
-        </View>
+        <EditableField
+          row
+          label="League weeks"
+          accessibilityLabel="League weeks in this season"
+          labelStyle={styles.fieldLabel}
+          inputStyle={styles.goalInput}
+          value={seasonDraft.weeks != null ? String(seasonDraft.weeks) : ''}
+          onChangeText={(v: string) => {
+            const digits = v.replace(/[^0-9]/g, '');
+            setSeasonDraft(d =>
+              d ? { ...d, weeks: digits === '' ? null : Math.min(99, parseInt(digits, 10)) } : d,
+            );
+          }}
+          keyboardType="number-pad"
+          placeholder="—"
+          placeholderTextColor="#48484A"
+          maxLength={2}
+          returnKeyType="done"
+        />
         <View style={styles.seasonEditorButtons}>
           <ScalePressable
             style={[styles.saveBtn, styles.seasonSaveBtn, !seasonDraft.label.trim() && styles.saveBtnDisabled]}
-            onPress={saveSeasonDraft}
+            onPress={() => void saveSeasonDraft()}
             disabled={!seasonDraft.label.trim()}
           >
-            <Text style={styles.saveBtnText}>{seasonDraftIsNew ? 'Add Season' : 'Save'}</Text>
+            <Text style={styles.saveBtnText}>{seasonDraftIsNew ? 'Add season' : 'Save'}</Text>
           </ScalePressable>
           {!seasonDraftIsNew && (
             <ScalePressable style={styles.seasonDeleteBtn} onPress={deleteSeasonDraft}>
@@ -581,11 +711,9 @@ export default function SettingsContent({ onClose }: Props) {
       <View style={styles.header}>
         <Text style={styles.title}>Settings</Text>
         <TouchableOpacity activeOpacity={0.6}
-          onPress={() => {
-            flushGoals();
-            onClose();
-          }}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          style={styles.headerTap}
+          onPress={() => void requestClose()}
+          accessibilityRole="button"
         >
           <Text style={styles.done}>Done</Text>
         </TouchableOpacity>
@@ -657,40 +785,41 @@ export default function SettingsContent({ onClose }: Props) {
         ---------------------------------------------------------------- */}
         <Text style={styles.sectionLabel}>Goals</Text>
         <View style={styles.card}>
-          <View style={styles.fieldRow}>
-            <Text style={styles.fieldLabel}>Target Average</Text>
-            <TextInput
-              style={styles.goalInput}
-              value={settings.targetAverage != null ? String(settings.targetAverage) : ''}
-              onChangeText={v => {
-                const digits = v.replace(/[^0-9]/g, '');
-                setGoal({ targetAverage: digits === '' ? null : Math.min(300, parseInt(digits, 10)) });
-              }}
-              onBlur={flushGoals}
-              keyboardType="number-pad"
-              placeholder="—"
-              placeholderTextColor="#48484A"
-              maxLength={3}
-              returnKeyType="done"
-            />
-          </View>
-          <View style={[styles.fieldRow, styles.fieldRowLast]}>
-            <Text style={styles.fieldLabel}>Target Series</Text>
-            <TextInput
-              style={styles.goalInput}
-              value={settings.targetSeries != null ? String(settings.targetSeries) : ''}
-              onChangeText={v => {
-                const digits = v.replace(/[^0-9]/g, '');
-                setGoal({ targetSeries: digits === '' ? null : Math.min(900, parseInt(digits, 10)) });
-              }}
-              onBlur={flushGoals}
-              keyboardType="number-pad"
-              placeholder="—"
-              placeholderTextColor="#48484A"
-              maxLength={3}
-              returnKeyType="done"
-            />
-          </View>
+          <EditableField
+            row
+            label="Target average"
+            labelStyle={styles.fieldLabel}
+            inputStyle={styles.goalInput}
+            value={settings.targetAverage != null ? String(settings.targetAverage) : ''}
+            onChangeText={(v: string) => {
+              const digits = v.replace(/[^0-9]/g, '');
+              setGoal({ targetAverage: digits === '' ? null : Math.min(300, parseInt(digits, 10)) });
+            }}
+            onBlur={flushGoals}
+            keyboardType="number-pad"
+            placeholder="—"
+            placeholderTextColor="#48484A"
+            maxLength={3}
+            returnKeyType="done"
+          />
+          <EditableField
+            row
+            label="Target series"
+            blockStyle={styles.fieldRowLast}
+            labelStyle={styles.fieldLabel}
+            inputStyle={styles.goalInput}
+            value={settings.targetSeries != null ? String(settings.targetSeries) : ''}
+            onChangeText={(v: string) => {
+              const digits = v.replace(/[^0-9]/g, '');
+              setGoal({ targetSeries: digits === '' ? null : Math.min(900, parseInt(digits, 10)) });
+            }}
+            onBlur={flushGoals}
+            keyboardType="number-pad"
+            placeholder="—"
+            placeholderTextColor="#48484A"
+            maxLength={3}
+            returnKeyType="done"
+          />
         </View>
 
         {/* ----------------------------------------------------------------
@@ -737,13 +866,13 @@ export default function SettingsContent({ onClose }: Props) {
               onPress={addBall}
               disabled={!newBallName.trim()}
             >
-              <Text style={styles.saveBtnText}>Save Ball</Text>
+              <Text style={styles.saveBtnText}>Save ball</Text>
             </ScalePressable>
           </View>
         )}
 
         {/* Ball list */}
-        {balls.length === 0 ? (
+        {!loaded ? null : balls.length === 0 ? (
           <View style={[styles.card, styles.emptyCard]}>
             <Text style={styles.emptyText}>No balls in roster.</Text>
           </View>
@@ -764,8 +893,8 @@ export default function SettingsContent({ onClose }: Props) {
                       style={styles.ballNameEdit}
                       value={editingBallName}
                       onChangeText={setEditingBallName}
-                      onBlur={() => commitRename(ball.id)}
-                      onSubmitEditing={() => commitRename(ball.id)}
+                      onBlur={() => void commitRename(ball.id)}
+                      onSubmitEditing={() => void commitRename(ball.id)}
                       autoFocus
                       returnKeyType="done"
                       autoCorrect={false}
@@ -774,6 +903,8 @@ export default function SettingsContent({ onClose }: Props) {
                     <TouchableOpacity activeOpacity={0.6}
                       style={styles.ballNameTap}
                       onPress={() => startRename(ball)}
+                      accessibilityRole="button"
+                      accessibilityLabel={ball.name}
                       accessibilityHint="Tap to rename"
                     >
                       <Text style={[styles.ballName, !ball.active && styles.ballNameDim]}>
@@ -785,6 +916,7 @@ export default function SettingsContent({ onClose }: Props) {
                   <Switch
                     value={ball.active}
                     onValueChange={() => toggleBall(ball.id)}
+                    accessibilityLabel={`${ball.name} in the ball picker`}
                     trackColor={{ false: '#38383A', true: '#00CEC9' }}
                     thumbColor="#FFFFFF"
                     ios_backgroundColor="#38383A"
@@ -820,13 +952,17 @@ export default function SettingsContent({ onClose }: Props) {
                           <View key={field}>
                             <TouchableOpacity activeOpacity={0.6}
                               style={styles.careRow}
-                              onPress={() =>
+                              onPress={() => {
+                                Keyboard.dismiss();
+                                animateNextLayout();
                                 setCareEdit(editing ? null : {
                                   ballId: ball.id,
                                   field,
-                                  date: ball[field] ? parseISODate(ball[field]) : new Date(),
-                                })
-                              }
+                                  date: parseISODate(ball[field]),
+                                });
+                              }}
+                              accessibilityRole="button"
+                              accessibilityState={{ expanded: editing }}
                             >
                               <Text style={styles.careLabel}>
                                 {field === 'resurfacedOn' ? 'Resurfaced' : 'Oil extracted'}
@@ -842,6 +978,7 @@ export default function SettingsContent({ onClose }: Props) {
                                     <TouchableOpacity activeOpacity={0.6}
                                       style={styles.careAction}
                                       onPress={() => {
+                                        animateNextLayout();
                                         setCareEdit(null);
                                         saveBallsData(balls.map(b => (b.id === ball.id ? withCare(b, field, null) : b)));
                                       }}
@@ -853,8 +990,9 @@ export default function SettingsContent({ onClose }: Props) {
                                     style={styles.careAction}
                                     onPress={() => {
                                       const iso = toISODate(careEdit.date);
+                                      animateNextLayout();
                                       setCareEdit(null);
-                                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                                      haptic.tap();
                                       saveBallsData(balls.map(b => (b.id === ball.id ? withCare(b, field, iso) : b)));
                                     }}
                                   >
@@ -866,9 +1004,9 @@ export default function SettingsContent({ onClose }: Props) {
                                   mode="date"
                                   display="spinner"
                                   maximumDate={new Date()}
-                                  onChange={(_e, d) => {
-                                    if (d) setCareEdit(prev => (prev ? { ...prev, date: d } : prev));
-                                  }}
+                                  onValueChange={(_e: unknown, d: Date) =>
+                                    setCareEdit(prev => (prev ? { ...prev, date: d } : prev))
+                                  }
                                   textColor="#FFFFFF"
                                   style={styles.datePicker}
                                 />
@@ -888,7 +1026,7 @@ export default function SettingsContent({ onClose }: Props) {
         {/* Phase 31A: one grouped "Backup" card instead of three loose buttons. */}
         <Text style={styles.sectionLabel}>Backup</Text>
         {/* Phase 31B: data health at a glance */}
-        <Text style={styles.healthLine}>{healthLine(sessionsForStats, backupAt)}</Text>
+        <Text style={styles.healthLine}>{healthLoaded ? healthLine(sessionsForStats, backupAt) : ' '}</Text>
         <View style={[styles.card, styles.backupCard]}>
         <ScalePressable
           style={styles.backupRow}
@@ -896,7 +1034,7 @@ export default function SettingsContent({ onClose }: Props) {
           onPress={async () => {
             if (exporting) return;
             setExporting(true);
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            haptic.tap();
             try {
               const result = await exportBackup();
               if (!result.success) {
@@ -909,7 +1047,7 @@ export default function SettingsContent({ onClose }: Props) {
           }}
         >
           <Text style={[styles.exportText, exporting && styles.exportTextBusy]}>
-            {exporting ? 'Exporting…' : 'Export Backup'}
+            {exporting ? 'Exporting…' : 'Export backup'}
           </Text>
         </ScalePressable>
         <View style={styles.separator} />
@@ -919,6 +1057,7 @@ export default function SettingsContent({ onClose }: Props) {
           onPress={async () => {
             if (exportingCsv) return;
             setExportingCsv(true);
+            haptic.tap();
             try {
               // Read with status: never share an empty CSV because a read failed.
               const read = await readSessionsResult();
@@ -938,37 +1077,16 @@ export default function SettingsContent({ onClose }: Props) {
           }}
         >
           <Text style={[styles.exportText, exportingCsv && styles.exportTextBusy]}>
-            {exportingCsv ? 'Exporting…' : 'Export Games (CSV)'}
+            {exportingCsv ? 'Exporting…' : 'Export games (CSV)'}
           </Text>
         </ScalePressable>
         <View style={styles.separator} />
         <TouchableOpacity activeOpacity={0.6}
           style={styles.backupRow}
-          onPress={() => {
-            Alert.alert(
-              'Restore from backup?',
-              'This replaces all current data (sessions, balls, settings, Reference) with your last backup. A copy of what is on the phone now is kept in Backups first.',
-              [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                  text: 'Restore',
-                  style: 'destructive',
-                  onPress: async () => {
-                    const result = await restoreBackup();
-                    if (result.success) {
-                      await loadData();
-                      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                      Alert.alert('Backup restored', 'Your data has been restored. If anything still looks out of date, close and reopen the app.');
-                    } else {
-                      Alert.alert("Couldn't restore", result.error ?? 'Something went wrong. Nothing was changed.');
-                    }
-                  },
-                },
-              ]
-            );
-          }}
+          disabled={restoring}
+          onPress={() => { void startRestoreFromBackup(); }}
         >
-          <Text style={styles.restoreText}>Restore from Backup</Text>
+          <Text style={styles.restoreText}>Restore from backup</Text>
         </TouchableOpacity>
         <View style={styles.separator} />
         <TouchableOpacity activeOpacity={0.6}
@@ -977,9 +1095,35 @@ export default function SettingsContent({ onClose }: Props) {
           onPress={() => { void startRestoreFromFile(); }}
         >
           <Text style={[styles.restoreText, restoring && styles.exportTextBusy]}>
-            {restoring ? 'Restoring…' : 'Restore from File…'}
+            {restoring ? 'Restoring…' : 'Restore from file…'}
           </Text>
         </TouchableOpacity>
+        </View>
+
+        {/* S7 + A8-13: when this copy stops opening, and what it is running. */}
+        <View style={styles.footer}>
+          {certEnds ? (
+            <Text style={styles.footerText}>
+              Certificate runs out {certEnds.toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+            </Text>
+          ) : certEnds === null ? (
+            <TouchableOpacity
+              activeOpacity={0.6}
+              style={styles.addLinkTap}
+              accessibilityRole="button"
+              onPress={async () => {
+                haptic.tap();
+                const ok = await restartCertReminder();
+                Alert.alert(
+                  ok ? 'Reminder set' : "Couldn't set the reminder",
+                  ok ? 'mBowl will remind you in 6 days.' : 'Allow notifications for mBowl in iPhone Settings, then try again.',
+                );
+              }}
+            >
+              <Text style={styles.footerLink}>I refreshed the certificate today</Text>
+            </TouchableOpacity>
+          ) : null}
+          <Text style={styles.footerText} selectable>{versionLine()}</Text>
         </View>
 
         <View style={styles.bottomSpacer} />
@@ -1003,7 +1147,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingVertical: 3,
     borderBottomWidth: 0.5,
     borderBottomColor: '#38383A',
     backgroundColor: '#000000',
@@ -1062,34 +1206,18 @@ const styles = StyleSheet.create({
     height: 0.5,
     backgroundColor: '#38383A',
   },
-  // Field row (date pickers)
-  fieldRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 14,
-  },
   fieldLabel: {
     fontSize: 15,
     color: '#FFFFFF',
     fontWeight: '500',
   },
-  valueSet: {
-    fontSize: 15,
-    color: '#00CEC9',
-  },
   valueDim: {
     fontSize: 15,
-    color: '#48484A',
+    color: '#8E8E93', // A9-14
   },
   // Date picker inline
   pickerWrap: {
     paddingBottom: 8,
-  },
-  pickerDoneRow: {
-    alignItems: 'flex-end',
-    paddingTop: 4,
-    paddingRight: 2,
   },
   pickerDoneText: {
     fontSize: 15,
@@ -1139,8 +1267,12 @@ const styles = StyleSheet.create({
     paddingVertical: 4, // v2.1 P5: the strength control is 44pt tall now
     gap: 12,
   },
+  // S17: the row is 52pt; the whole height of it is the name's tap area
   ballNameTap: {
     flex: 1,
+    alignSelf: 'stretch',
+    minHeight: 44,
+    justifyContent: 'center',
   },
   ballName: {
     fontSize: 15,
@@ -1148,23 +1280,28 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   ballNameDim: {
-    color: '#48484A',
+    color: '#8E8E93',
   },
   ballNameEdit: {
     flex: 1,
+    minHeight: 44,
     fontSize: 15,
     color: '#00CEC9',
     padding: 0,
     borderBottomWidth: 1,
     borderBottomColor: '#00CEC9',
   },
+  footer: { alignItems: 'center', gap: 4 },
+  footerText: { fontSize: 13, color: '#8E8E93', textAlign: 'center' },
+  footerLink: { fontSize: 15, color: '#00CEC9' },
+  headerTap: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'flex-end' }, // S17
   // Empty / bottom
   emptyCard: {
     paddingVertical: 20,
     alignItems: 'center',
   },
   emptyText: {
-    color: '#48484A',
+    color: '#8E8E93',
     fontSize: 15,
   },
   bottomSpacer: {
@@ -1176,16 +1313,10 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: '#38383A',
   },
-  // League Weeks: the input fills a 50pt row so the whole height is tappable.
-  weeksRow: { paddingVertical: 3 },
-  weeksInput: { minHeight: 44, minWidth: 88 },
   goalInput: {
     fontSize: 17,
     fontWeight: '300',
     color: '#00CEC9',
-    textAlign: 'right',
-    minWidth: 60,
-    padding: 0,
   },
 
   // Seasons

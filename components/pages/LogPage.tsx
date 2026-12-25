@@ -1,7 +1,7 @@
 import { animateNextLayout } from '@/src/v2/motion';
 import { framesParam } from '@/src/framesParam';
 import { useState, useLayoutEffect, useEffect, useRef, useCallback } from 'react';
-import SettingsContent from '@/components/SettingsContent';
+import SettingsSheet from '@/components/v2/SettingsSheet';
 import {
   View,
   Text,
@@ -12,19 +12,21 @@ import {
   ScrollView,
   TextInput,
   Keyboard,
-  Platform,
   Alert,
   AppState,
-  ActionSheetIOS,
 } from 'react-native';
 import { useSideInsets } from '@/src/v2/page';
-import SwipeRow from '@/components/v2/SwipeRow';
+import SwipeRow, { closeOpenSwipeRow } from '@/components/v2/SwipeRow';
+import DateRow from '@/components/v2/DateRow';
+import EditableField from '@/components/v2/EditableField';
+import { confirmDestructive } from '@/src/confirm';
+import { warnIfDraftNotSaved } from '@/src/draftWarning';
+import { framedScore, sameThrows } from '@/src/scoring';
 import { color, motion } from '@/src/v2/theme';
 import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import { BlurView } from 'expo-blur';
 import { useNavigation, useFocusEffect } from 'expo-router/react-navigation';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import DateTimePicker from '@react-native-community/datetimepicker';
 import { router, useIsFocused } from 'expo-router';
 import { haptic } from '@/src/haptics';
 
@@ -73,7 +75,7 @@ import {
   firstUnscoredGame,
 } from '@/src/v2/liveGame';
 import type { ThrowEntry, Ball, DraftData, Settings, Session, LaneCondition, DrillCounts, DrillTarget } from '@/src/types';
-import { formatDayDate, toISODate, weekFor } from '@/src/dates';
+import { formDateIsStale, formatDayDate, shouldAskAboutDate, toISODate, weekFor } from '@/src/dates';
 import {
   CONDITION_SEGMENTS,
   MADE_CUT_SEGMENTS,
@@ -88,11 +90,6 @@ import StrengthDots from '@/components/v2/StrengthDots';
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-// S19: a stale form date must also be >= 12h old, so a league night that runs
-// past midnight never moves an empty form (e.g. while Game 1's FRAME_RESULT is
-// still on its way back) to the next day. A week in memory clears it easily.
-const STALE_MS = 12 * 60 * 60 * 1000;
 
 function makeGame(): Game {
   return { id: String(Date.now() + Math.random()), score: '', ball: '', notes: '' };
@@ -174,12 +171,21 @@ type GameRowProps = {
   /** v2.1 P1: true when Marcus already chose to keep this score over the calculated one (asked once). */
   isOverrideAccepted: (score: string) => boolean;
   onAcceptOverride: (score: string) => void;
+  /** Undefined while it's the only game. */
+  onRemove?: () => void;
   /** Edge-to-edge card background (Phase 28 polish): corner + padding styles. */
   cardStyle?: import('react-native').StyleProp<import('react-native').ViewStyle>;
 };
 
-function GameRow({ game, index, onChange, onPickBall, onPickSwitchBall, history, onLogFrames, isOverrideAccepted, onAcceptOverride, cardStyle }: GameRowProps) {
+function GameRow({ game, index, onChange, onPickBall, onPickSwitchBall, history, onLogFrames, isOverrideAccepted, onAcceptOverride, onRemove, cardStyle }: GameRowProps) {
   function handleScoreEndEditing() {
+    // S12: a framed game can't lose its score (it would drop out of half the
+    // stats). Cleared by accident -> the frames' own score comes back.
+    if (game.score === '') {
+      const framed = game.calculatedScore ?? framedScore(game.frames);
+      if (framed != null) onChange('score', String(framed));
+      return;
+    }
     if (game.calculatedScore === undefined) return;
     const entered = parseInt(game.score, 10);
     if (isNaN(entered) || entered === game.calculatedScore) return;
@@ -196,26 +202,34 @@ function GameRow({ game, index, onChange, onPickBall, onPickSwitchBall, history,
 
   return (
     <View style={[styles.gameCard, cardStyle]}>
-      <Text style={styles.gameLabel}>Game {index + 1}</Text>
+      <Text
+        style={styles.gameLabel}
+        // P37: the swipe action, for VoiceOver
+        accessibilityActions={onRemove ? [{ name: 'remove', label: 'Remove game' }] : undefined}
+        onAccessibilityAction={(e: { nativeEvent: { actionName: string } }) => {
+          if (e.nativeEvent.actionName === 'remove') onRemove?.();
+        }}
+      >
+        Game {index + 1}
+      </Text>
 
       {/* Score */}
-      <View style={styles.scoreRow}>
-        <Text style={styles.fieldLabel}>Score</Text>
-        <TextInput
-          style={styles.scoreInput}
-          value={game.score}
-          onChangeText={(v) => {
-            onChange('score', cleanScore(v));
-          }}
-          onEndEditing={handleScoreEndEditing}
-          keyboardType="number-pad"
-          placeholder="—"
-          placeholderTextColor="#48484A"
-          maxLength={3}
-          returnKeyType="done"
-          selectTextOnFocus
-        />
-      </View>
+      <EditableField
+        row
+        label="Score"
+        accessibilityLabel={`Game ${index + 1} score`}
+        labelStyle={styles.fieldLabel}
+        inputStyle={styles.scoreInput}
+        value={game.score}
+        onChangeText={(v: string) => onChange('score', cleanScore(v))}
+        onEndEditing={handleScoreEndEditing}
+        keyboardType="number-pad"
+        placeholder="—"
+        placeholderTextColor="#48484A"
+        maxLength={3}
+        returnKeyType="done"
+        selectTextOnFocus
+      />
 
       {/* Ball */}
       <TouchableOpacity activeOpacity={0.6} style={styles.ballRow} onPress={onPickBall}>
@@ -291,7 +305,6 @@ export default function LogPage() {
   // Core form
   const [sessionType, setSessionType] = useState<SessionType>('league');
   const [date, setDate] = useState(() => new Date());
-  const [showDatePicker, setShowDatePicker] = useState(false);
   const [week, setWeek] = useState(() => String(weekFor(new Date(), null)));
   // League / Makeup
   const [opponent, setOpponent] = useState('');
@@ -338,6 +351,7 @@ export default function LogPage() {
   const [pendingDraft, setPendingDraft] = useState<DraftData | null>(null);
   // Settings modal
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const openSettingsRef = useRef<() => void>(() => {});
   // Used by Manage Balls → Settings transition to avoid setTimeout timing hack
   const pendingOpenSettings = useRef(false);
   // Phase 28 WP7: set once the mount-time draft check has finished, so a Live
@@ -362,7 +376,7 @@ export default function LogPage() {
 
   // ---- Mount: load balls + check for draft --------------------------------
   useEffect(() => {
-    async function init() {
+    async function load() {
       const [balls, draft, settingsData, saved] = await Promise.all([readBalls(), readDraft(), readSettings(), readSessions()]);
       setHistory(saved);
       defaultHouseRef.current = lastHouse(saved);
@@ -390,27 +404,41 @@ export default function LogPage() {
       // Recalculate week using actual season start now that settings are loaded
       settingsRef.current = settingsData ?? null;
       setWeek(String(weekFor(new Date(), settingsRef.current)));
-      initialized.current = true;
-      setReady(true);
     }
-    init();
+    // A3-7: whatever goes wrong above, the page must still start -- without
+    // these two, auto-save, Resume and Live game would silently stay off.
+    async function init() {
+      try {
+        await load();
+      } catch (e) {
+        console.error('[log] start-up failed', e);
+      } finally {
+        initialized.current = true;
+        setReady(true);
+      }
+    }
+    void init();
   }, []);
 
-  // ---- S19: keep an untouched form's date / week current ---------------------
+  // ---- S19 / S10: keep the form's date and week right -----------------------
   // `date` used to be set only at mount, on resume and in resetForm, so if the
   // app sat in memory from one league night to the next, Submit saved last
-  // week's date (and weekFor() suggested last week's week). settingsRef was
-  // also never refreshed after a Settings change.
+  // week's date (and weekFor() suggested last week's week).
   //
-  // Rule: re-read settings, then -- only for a form with NO content (same test
-  // as the draft auto-save, so the S5/S6 rules hold), no pending draft / resume
-  // prompt, no open date picker, and a date the APP set (never one Marcus
-  // picked, e.g. while backfilling from SyncPassport) -- move a stale date to
-  // today and re-suggest the week. Same day: only an untouched week suggestion
-  // is re-computed (season dates may have changed).
+  // On focus, on coming back to the app and when Settings closes: re-read the
+  // settings, then, for a date left over from an earlier night (src/dates.ts,
+  // formDateIsStale) that Marcus didn't pick himself:
+  //   - something was bowled (score, ball, frames, notes): the date stays.
+  //   - an empty form: moved to today, quietly.
+  //   - only prep typed (an opponent): ASK. It could be prepped the day before
+  //     (today is right) or a night being entered late (the old date is right),
+  //     and only Marcus knows. "Keep" pins it.
+  // Resume asks the same question for a draft. Same day: only an untouched week
+  // suggestion is re-computed (season dates may have changed).
   const dateUserSetRef = useRef(false);
   const dateSetAtRef = useRef(Date.now());
-  const liveFormRef = useRef({ hasContent: false, blocked: true, date: new Date(), week: '' });
+  const askingDateRef = useRef(false);
+  const liveFormRef = useRef({ hasContent: false, hasPrep: false, blocked: true, date: new Date(), week: '' });
   // S24 review fix: the current form, every render (the auto-save effect skips
   // its first run, so it can't be the only place this is kept current).
   latestDraftRef.current = {
@@ -432,35 +460,69 @@ export default function LogPage() {
   liveFormRef.current = {
     // F7: only game content pins the date; an opponent typed ahead does not.
     hasContent: draftHasGameContent({ games, sessionNotes, drill }),
-    blocked: draftResumeVisible || pendingDraft !== null || showDatePicker,
+    hasPrep: draftHasContent(latestDraftRef.current),
+    blocked: draftResumeVisible || pendingDraft !== null,
     date,
     week,
   };
-  const refreshFormDate = useCallback(async () => {
+  const setDateToToday = useCallback(() => {
+    const now = new Date();
+    dateSetAtRef.current = now.getTime();
+    dateUserSetRef.current = false;
+    setDate(now);
+    setWeek(String(weekFor(now, settingsRef.current)));
+  }, []);
+  // S10. Resolves true for today, false to keep the old date.
+  const askAboutDate = useCallback((old: Date): Promise<boolean> => {
+    const day = old.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+    return new Promise((resolve) =>
+      Alert.alert(
+        "Use today's date?",
+        `This session is dated ${formatDayDate(old)}, and nothing has been bowled in it yet.`,
+        [
+          { text: `Keep ${day}`, onPress: () => resolve(false) },
+          { text: 'Use today', isPreferred: true, onPress: () => resolve(true) },
+        ],
+        { cancelable: false },
+      )
+    );
+  }, []);
+  const refreshFormDate = useCallback(async (canAsk = true) => {
     const prevSettings = settingsRef.current;
     // readSettings() never throws (read() catches; a failed read gives the
     // defaults) -- same exposure as the mount read, untouched forms only.
     const fresh = await readSettings();
     settingsRef.current = fresh;
     const f = liveFormRef.current;
+    // A game is open in Log Frames, or its frames are on their way back.
+    if (openTokenRef.current !== null) return;
     if (!initialized.current || f.blocked || f.hasContent || dateUserSetRef.current) return;
     const now = new Date();
     if (toISODate(f.date) === toISODate(now)) {
-      // Confirmed current: the 12h floor counts from the LAST time the date
-      // was seen to be today, so a night that crosses midnight stays put.
+      // Confirmed current: the 12h limit counts from the LAST time the date was
+      // seen to be today, so a night that crosses midnight stays put.
       dateSetAtRef.current = now.getTime();
     } else {
-      if (now.getTime() - dateSetAtRef.current < STALE_MS) return;
-      dateSetAtRef.current = now.getTime();
-      setDate(now);
-      setWeek(String(weekFor(now, fresh)));
+      if (!formDateIsStale(f.date, dateSetAtRef.current, now)) return;
+      if (!f.hasPrep) {
+        setDateToToday();
+        return;
+      }
+      // Only over the Log page itself, never over another tab or a sheet that
+      // is still closing; the next focus asks instead.
+      if (!canAsk || askingDateRef.current || !navigation.isFocused()) return;
+      askingDateRef.current = true;
+      const today = await askAboutDate(f.date);
+      askingDateRef.current = false;
+      if (today) setDateToToday();
+      else dateUserSetRef.current = true; // pinned: never asked or moved again
       return;
     }
     if (f.week === String(weekFor(f.date, prevSettings))) {
       const next = String(weekFor(f.date, fresh));
       if (next !== f.week) setWeek(next);
     }
-  }, []);
+  }, [askAboutDate, navigation, setDateToToday]);
   useFocusEffect(
     useCallback(() => {
       void refreshFormDate();
@@ -495,7 +557,7 @@ export default function LogPage() {
       readBalls().then(b => {
         if (active && b) setAvailableBalls(pickerBalls(b));
       });
-      void refreshFormDate();
+      void refreshFormDate(false);
       return () => { active = false; };
     }
   }, [settingsOpen, refreshFormDate]);
@@ -504,8 +566,15 @@ export default function LogPage() {
   useFocusEffect(
     useCallback(() => {
       let active = true;
+      const tokenAtFocus = openTokenRef.current;
       AsyncStorage.getItem(KEYS.FRAME_RESULT).then(async (raw) => {
-        if (!active || !raw) return;
+        if (!active) return;
+        if (!raw) {
+          // Log Frames was left without saving. (A Live game request can have
+          // opened the next one already: that token stays.)
+          if (openTokenRef.current === tokenAtFocus) openTokenRef.current = null;
+          return;
+        }
         // N17 / F9 (Nov 15): take only the result this page asked for. A
         // History result is left for History; anything else (unparseable, a
         // leftover from before a relaunch, a token that isn't ours) is removed
@@ -526,12 +595,15 @@ export default function LogPage() {
         void AsyncStorage.removeItem(KEYS.FRAME_RESULT);
         // v2.1 (review pass 3): new frames = a new calculated score, so a kept
         // override from before no longer counts.
-        const resultGameId = latestDraftRef.current?.games[result.gameIndex]?.id;
-        if (resultGameId) delete acceptedOverrideRef.current[resultGameId];
+        // A4-3: unless no ball changed (only a tag, a note or pins) -- then a
+        // score Marcus chose over the frames' own stays.
+        const target = latestDraftRef.current?.games[result.gameIndex];
+        const keepScore = !!target && target.score !== '' && sameThrows(target.frames, result.frames);
+        if (target && !keepScore) delete acceptedOverrideRef.current[target.id];
         const apply = (list: Game[]) =>
           list.map((g, i) =>
             i === result.gameIndex
-              ? { ...g, score: String(result.score), frames: result.frames, calculatedScore: result.score }
+              ? { ...g, score: keepScore ? g.score : String(result.score), frames: result.frames, calculatedScore: result.score }
               : g
           );
         setGames(apply);
@@ -574,7 +646,11 @@ export default function LogPage() {
       // Only persist a draft the user has actually put content into. Skipping an
       // empty form here (rather than writing it, or clearing to null) is the one
       // guard that fixes both S5 and S6 — see draftHasContent above.
-      if (draftHasContent(draft)) writeDraft(draft).then(notifyDraftChanged);
+      if (!draftHasContent(draft)) return;
+      void writeDraft(draft).then((ok) => {
+        warnIfDraftNotSaved(ok); // A10-11
+        notifyDraftChanged();
+      });
     }, 400);
     return () => {
       if (draftSaveTimer.current) clearTimeout(draftSaveTimer.current);
@@ -591,7 +667,7 @@ export default function LogPage() {
       headerRight: () => (
         <HeaderIconButton
           icon="gearshape"
-          onPress={() => setSettingsOpen(true)}
+          onPress={() => openSettingsRef.current()}
           accessibilityLabel="Settings"
         />
       ),
@@ -600,12 +676,10 @@ export default function LogPage() {
 
   // ---- Helpers ------------------------------------------------------------
 
-  const handleDateChange = (_event: unknown, selectedDate?: Date) => {
-    if (selectedDate) {
-      dateUserSetRef.current = true; // S19: never auto-move a picked date
-      setDate(selectedDate);
-      setWeek(String(weekFor(selectedDate, settingsRef.current)));
-    }
+  const pickDate = (picked: Date) => {
+    dateUserSetRef.current = true; // S19: never auto-move a picked date
+    setDate(picked);
+    setWeek(String(weekFor(picked, settingsRef.current)));
   };
 
   // v2.1 P1 (review B1): with the keyboard up, a tap now reaches Submit / Ball
@@ -625,6 +699,15 @@ export default function LogPage() {
     return pending;
   }
 
+  // The gear (header options are set once, so it goes through a ref). Same as
+  // every tap that opens a sheet: answer a score question first, then close the
+  // keyboard (A7-7).
+  openSettingsRef.current = () => {
+    if (holdForScoreOverride()) return;
+    Keyboard.dismiss();
+    setSettingsOpen(true);
+  };
+
   const addGame = () => {
     animateNextLayout();
     setGames((prev) => [...prev, makeGame()]);
@@ -632,18 +715,15 @@ export default function LogPage() {
 
   const confirmRemove = (id: string) => {
     const n = games.findIndex((g) => g.id === id) + 1;
-    Alert.alert(`Remove game ${n}?`, 'Its score, ball and frames will be removed from this session.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Remove',
-        style: 'destructive',
-        onPress: () => {
-          haptic.warning(); // v2.1 P7
-          animateNextLayout();
-          setGames((prev) => prev.filter((g) => g.id !== id));
-        },
+    confirmDestructive({
+      title: `Remove game ${n}?`,
+      message: 'Its score, ball and frames will be removed from this session.',
+      action: 'Remove game',
+      onConfirm: () => {
+        animateNextLayout();
+        setGames((prev) => prev.filter((g) => g.id !== id));
       },
-    ]);
+    });
   };
 
   const updateGame = (id: string, field: GameField, value: string) =>
@@ -716,21 +796,45 @@ export default function LogPage() {
     setCondition(null);
     setDrill(null);
     drillUndo.current = [];
-    setShowDatePicker(false);
   }
 
   // ---- Draft resume -------------------------------------------------------
 
-  function resumeDraft() {
-    if (!pendingDraft) return;
-    const d = pendingDraft;
-    // S19: a resumed draft keeps its own date -- F7: unless all it holds is
-    // prep (opponent / type typed ahead, no scores, frames, balls or notes),
-    // whose date the app set; S19's refresh may move that one to today.
-    dateUserSetRef.current = draftHasGameContent(d);
+  const resumingRef = useRef(false);
+  async function resumeDraft() {
+    if (!pendingDraft || resumingRef.current) return;
+    resumingRef.current = true;
+    try {
+      await applyDraft(pendingDraft);
+    } finally {
+      resumingRef.current = false;
+    }
+  }
+
+  async function applyDraft(d: DraftData) {
+    // S24: was one of its games open in Log Frames when the app died? Then that
+    // night had started, whatever the draft itself holds.
+    const inProgress = await readFramesInProgress();
+    const started = !!inProgress && (d.games ?? []).some((g) => g.id === inProgress.gameId);
+    // S10: a draft from an earlier day with nothing bowled in it: ask, while the
+    // Resume sheet is still up (an alert raised as it closes may never show).
+    const now = new Date();
+    const parsed = new Date(d.date);
+    const saved = Number.isNaN(parsed.getTime()) ? now : parsed;
+    const bowled = started || draftHasGameContent(d);
+    let moveToToday = false;
+    let pinned = bowled;
+    if (shouldAskAboutDate(saved, bowled, now)) {
+      moveToToday = await askAboutDate(saved);
+      pinned = !moveToToday;
+    } else if (toISODate(saved) > toISODate(now)) {
+      pinned = true; // a date still to come was picked
+    }
+    dateUserSetRef.current = pinned;
+    dateSetAtRef.current = now.getTime();
     setSessionType(d.sessionType);
-    setDate(new Date(d.date));
-    setWeek(d.week ?? '');
+    setDate(moveToToday ? now : saved);
+    setWeek(moveToToday ? String(weekFor(now, settingsRef.current)) : d.week ?? '');
     setOpponent(d.opponent ?? '');
     setTournamentName(d.tournamentName ?? '');
     setTournamentFormat(d.tournamentFormat ?? '');
@@ -747,36 +851,24 @@ export default function LogPage() {
     setDraftResumeVisible(false);
     setPendingDraft(null);
     // S24: a game that was open in Log Frames when the app died reopens.
-    void readFramesInProgress().then((inProgress) => {
-      if (!inProgress) return;
+    if (inProgress) {
       const idx = resumedGames.findIndex((g) => g.id === inProgress.gameId);
       if (idx >= 0) setResumeFramesIdx(idx);
       else void clearFramesInProgress(); // its game isn't in this draft
-    });
+    }
   }
 
   // v2.1 P2: Discard on the Resume sheet deleted the draft and the game in
   // progress in one tap, 12pt under Resume. Now it asks first, as an iOS
   // action sheet with the destructive button in red.
   function confirmDiscardDraft() {
-    const title = 'Discard this session?';
-    const message = 'The games, scores and frames in this unfinished session will be deleted.';
-    if (Platform.OS === 'ios') {
-      ActionSheetIOS.showActionSheetWithOptions(
-        { title, message, options: ['Discard session', 'Cancel'], destructiveButtonIndex: 0, cancelButtonIndex: 1 },
-        (i) => {
-          if (i === 0) {
-            haptic.warning();
-            void discardDraft();
-          }
-        },
-      );
-      return;
-    }
-    Alert.alert(title, message, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Discard session', style: 'destructive', onPress: () => void discardDraft() },
-    ]);
+    if (resumingRef.current) return;
+    confirmDestructive({
+      title: 'Discard this session?',
+      message: 'The games, scores and frames in this unfinished session will be deleted.',
+      action: 'Discard session',
+      onConfirm: () => void discardDraft(),
+    });
   }
 
   async function discardDraft() {
@@ -810,13 +902,18 @@ export default function LogPage() {
     submittingRef.current = true;
     let saved = false;
     try {
-      saved = await submitSession();
+      saved = await submitSession(games);
     } finally {
       if (!saved) submittingRef.current = false;
     }
   }
 
-  async function submitSession(): Promise<boolean> {
+  async function submitSession(formGames: Game[]): Promise<boolean> {
+    // S12: Submit tapped with a framed game's score just cleared.
+    const games = formGames.map((g) => {
+      const framed = g.score === '' ? framedScore(g.frames) : null;
+      return framed != null ? { ...g, score: String(framed) } : g;
+    });
     const hasScore = games.some((g) => g.score !== '');
     // Phase 31B: a Practice night can be drill-only.
     const drillOnly = sessionType === 'practice' && drillShots(drill) > 0;
@@ -1064,6 +1161,7 @@ export default function LogPage() {
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets
           showsVerticalScrollIndicator={false}
+          onScrollBeginDrag={closeOpenSwipeRow} // P32 / A9-10
         >
           <View style={wide ? styles.wideCols : undefined}>
           <View style={wide ? styles.wideCol : undefined}>
@@ -1079,169 +1177,133 @@ export default function LogPage() {
 
           {/* ---- Details: one grouped list (Phase 28 WP3) ---- */}
           <View style={styles.detailsGroup}>
-          {/* ---- Date ---- */}
-          <View style={styles.groupRowFirst}>
-            <TouchableOpacity activeOpacity={0.6}
-              style={styles.fieldRow}
-              onPress={() => {
-                Keyboard.dismiss(); // v2.1 P1
-                animateNextLayout();
-                setShowDatePicker((v) => !v);
-              }}
-            >
-              <Text style={styles.fieldLabel}>Date</Text>
-              <Text style={styles.fieldValueTeal}>{formatDayDate(date)}</Text>
-            </TouchableOpacity>
-            {showDatePicker && (
-              <>
-                <TouchableOpacity activeOpacity={0.6}
-                  onPress={() => setShowDatePicker(false)}
-                  style={styles.pickerDoneRow}
-                >
-                  <Text style={styles.pickerDoneText}>Done</Text>
-                </TouchableOpacity>
-                <DateTimePicker
-                  value={date}
-                  mode="date"
-                  display="spinner"
-                  onChange={handleDateChange}
-                  textColor="#FFFFFF"
-                  style={styles.datePicker}
-                />
-              </>
-            )}
-          </View>
+          {/* ---- Date (v2.1 P34: the native compact picker) ---- */}
+          <DateRow label="Date" value={date} onPick={pickDate} showWeekday style={styles.groupRowFirst} />
 
           {/* ---- Week (League / Makeup) ---- */}
           {showWeek && (
-            <View style={styles.groupRow}>
-              <View style={styles.fieldRow}>
-                <Text style={styles.fieldLabel}>Week</Text>
-                <TextInput
-                  style={styles.weekInput}
-                  value={week}
-                  onChangeText={setWeek}
-                  keyboardType="number-pad"
-                  placeholder="—"
-                  placeholderTextColor="#48484A"
-                  returnKeyType="done"
-                  selectTextOnFocus
-                />
-              </View>
-            </View>
+            <EditableField
+              row
+              label="Week"
+              blockStyle={styles.groupRow}
+              labelStyle={styles.fieldLabel}
+              inputStyle={styles.rowInput}
+              value={week}
+              onChangeText={setWeek}
+              keyboardType="number-pad"
+              placeholder="—"
+              placeholderTextColor="#48484A"
+              returnKeyType="done"
+              selectTextOnFocus
+            />
           )}
 
           {/* ---- Opponent (League / Makeup) ---- */}
           {showOpponent && (
-            <View style={styles.groupRow}>
-              <View style={styles.fieldRow}>
-                <Text style={styles.fieldLabel}>
+            <EditableField
+              row
+              label={
+                <>
                   Opponent
                   {sessionType === 'league' && <Text style={styles.required}> *</Text>}
-                </Text>
-                <TextInput
-                  style={styles.inlineInput}
-                  value={opponent}
-                  onChangeText={setOpponent}
-                  placeholder={sessionType === 'league' ? 'Required' : 'Optional'}
-                  placeholderTextColor="#48484A"
-                  returnKeyType="done"
-                  autoCorrect={false}
-                />
-              </View>
-            </View>
+                </>
+              }
+              accessibilityLabel={sessionType === 'league' ? 'Opponent, required' : 'Opponent'}
+              blockStyle={styles.groupRow}
+              labelStyle={styles.fieldLabel}
+              inputStyle={styles.rowInput}
+              value={opponent}
+              onChangeText={setOpponent}
+              placeholder={sessionType === 'league' ? 'Required' : 'Optional'}
+              placeholderTextColor="#48484A"
+              returnKeyType="done"
+              autoCorrect={false}
+            />
           )}
 
           {/* ---- Tournament fields ---- */}
           {showTournament && (
             <>
-              <View style={styles.groupRow}>
-                <View style={styles.fieldRow}>
-                  <Text style={styles.fieldLabel}>Name</Text>
-                  <TextInput
-                    style={styles.inlineInput}
-                    value={tournamentName}
-                    onChangeText={setTournamentName}
-                    placeholder="Tournament name"
-                    placeholderTextColor="#48484A"
-                    returnKeyType="done"
-                    autoCorrect={false}
-                  />
-                </View>
-              </View>
-              <View style={styles.groupRow}>
-                <View style={styles.fieldRow}>
-                  <Text style={styles.fieldLabel}>Format</Text>
-                  <TextInput
-                    style={styles.inlineInput}
-                    value={tournamentFormat}
-                    onChangeText={setTournamentFormat}
-                    placeholder="e.g. Match Play"
-                    placeholderTextColor="#48484A"
-                    returnKeyType="done"
-                    autoCorrect={false}
-                  />
-                </View>
-              </View>
-              <View style={styles.groupRow}>
-                <View style={styles.fieldRow}>
-                  <Text style={styles.fieldLabel}>Pattern</Text>
-                  <TextInput
-                    style={styles.inlineInput}
-                    value={tournamentPattern}
-                    onChangeText={setTournamentPattern}
-                    placeholder="e.g. Chameleon 39'"
-                    placeholderTextColor="#48484A"
-                    returnKeyType="done"
-                    autoCorrect={false}
-                  />
-                </View>
-              </View>
-              <View style={styles.groupRow}>
-                <View style={[styles.fieldRow, { borderBottomWidth: 0 }]}>
-                  <Text style={styles.fieldLabel}>Made cut</Text>
-                  <View style={styles.madeCutBar}>
-                    <SegmentedControl
-                      segments={MADE_CUT_SEGMENTS}
-                      value={madeCut}
-                      onChange={setMadeCut}
-                      accessibilityLabel="Made cut"
-                    />
-                  </View>
-                </View>
-              </View>
-              <View style={styles.groupRow}>
-                <View style={styles.fieldRow}>
-                  <Text style={styles.fieldLabel}>Finish / Place</Text>
-                  <TextInput
-                    style={styles.inlineInput}
-                    value={placement}
-                    onChangeText={setPlacement}
-                    placeholder="e.g. 3rd"
-                    placeholderTextColor="#48484A"
-                    returnKeyType="done"
-                    autoCorrect={false}
-                  />
-                </View>
-              </View>
-            </>
-          )}
-
-          {/* ---- Phase 31B: house + lanes (every session type) ---- */}
-          <View style={styles.groupRow}>
-            <View style={styles.fieldRow}>
-              <Text style={styles.fieldLabel}>House</Text>
-              <TextInput
-                style={styles.inlineInput}
-                value={house}
-                onChangeText={setHouse}
-                placeholder={DEFAULT_HOUSE}
+              <EditableField
+                row
+                label="Name"
+                blockStyle={styles.groupRow}
+                labelStyle={styles.fieldLabel}
+                inputStyle={styles.rowInput}
+                value={tournamentName}
+                onChangeText={setTournamentName}
+                placeholder="Tournament name"
                 placeholderTextColor="#48484A"
                 returnKeyType="done"
                 autoCorrect={false}
               />
-            </View>
-          </View>
+              <EditableField
+                row
+                label="Format"
+                blockStyle={styles.groupRow}
+                labelStyle={styles.fieldLabel}
+                inputStyle={styles.rowInput}
+                value={tournamentFormat}
+                onChangeText={setTournamentFormat}
+                placeholder="e.g. Match Play"
+                placeholderTextColor="#48484A"
+                returnKeyType="done"
+                autoCorrect={false}
+              />
+              <EditableField
+                row
+                label="Pattern"
+                blockStyle={styles.groupRow}
+                labelStyle={styles.fieldLabel}
+                inputStyle={styles.rowInput}
+                value={tournamentPattern}
+                onChangeText={setTournamentPattern}
+                placeholder="e.g. Chameleon 39'"
+                placeholderTextColor="#48484A"
+                returnKeyType="done"
+                autoCorrect={false}
+              />
+              <View style={[styles.groupRow, styles.segmentRow]}>
+                <Text style={styles.fieldLabel}>Made cut</Text>
+                <View style={styles.madeCutBar}>
+                  <SegmentedControl
+                    segments={MADE_CUT_SEGMENTS}
+                    value={madeCut}
+                    onChange={setMadeCut}
+                    accessibilityLabel="Made cut"
+                  />
+                </View>
+              </View>
+              <EditableField
+                row
+                label="Placement"
+                blockStyle={styles.groupRow}
+                labelStyle={styles.fieldLabel}
+                inputStyle={styles.rowInput}
+                value={placement}
+                onChangeText={setPlacement}
+                placeholder="e.g. 3rd"
+                placeholderTextColor="#48484A"
+                returnKeyType="done"
+                autoCorrect={false}
+              />
+            </>
+          )}
+
+          {/* ---- Phase 31B: house + lanes (every session type) ---- */}
+          <EditableField
+            row
+            label="House"
+            blockStyle={styles.groupRow}
+            labelStyle={styles.fieldLabel}
+            inputStyle={styles.rowInput}
+            value={house}
+            onChangeText={setHouse}
+            placeholder={DEFAULT_HOUSE}
+            placeholderTextColor="#48484A"
+            returnKeyType="done"
+            autoCorrect={false}
+          />
           <View style={styles.groupRow}>
             <View style={styles.laneRow}>
               <Text style={styles.fieldLabel}>Lanes</Text>
@@ -1263,7 +1325,7 @@ export default function LogPage() {
           {/* ---- Games ---- */}
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Games</Text>
-            <TouchableOpacity activeOpacity={0.6} onPress={addGame} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <TouchableOpacity activeOpacity={0.6} style={styles.linkTap} onPress={addGame} accessibilityRole="button">
               <Text style={styles.addGameText}>Add game</Text>
             </TouchableOpacity>
           </View>
@@ -1290,6 +1352,7 @@ export default function LogPage() {
                 onAcceptOverride={(score) => {
                   acceptedOverrideRef.current[game.id] = score;
                 }}
+                onRemove={games.length > 1 ? () => confirmRemove(game.id) : undefined}
               />
             </SwipeRow>
           ))}
@@ -1300,7 +1363,7 @@ export default function LogPage() {
               <View style={styles.sectionHeader}>
                 <Text style={styles.sectionTitle}>Spare drill</Text>
                 {drillUndo.current.length > 0 && (
-                  <TouchableOpacity activeOpacity={0.6} onPress={undoDrillShot} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                  <TouchableOpacity activeOpacity={0.6} style={styles.linkTap} onPress={undoDrillShot} accessibilityRole="button">
                     <Text style={styles.addGameText}>Undo</Text>
                   </TouchableOpacity>
                 )}
@@ -1371,6 +1434,7 @@ export default function LogPage() {
         animationType="slide"
         supportedOrientations={['portrait', 'landscape']}
         presentationStyle="pageSheet"
+        allowSwipeDismissal
         onRequestClose={() => setBallPickerOpen(false)}
         onDismiss={() => {
           if (pendingOpenSettings.current) {
@@ -1381,8 +1445,8 @@ export default function LogPage() {
       >
         <SafeAreaView style={styles.modal}>
           <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Select Ball</Text>
-            <TouchableOpacity activeOpacity={0.6} onPress={() => setBallPickerOpen(false)}>
+            <Text style={styles.modalTitle}>Select ball</Text>
+            <TouchableOpacity activeOpacity={0.6} style={styles.linkTap} accessibilityRole="button" onPress={() => setBallPickerOpen(false)}>
               <Text style={styles.doneText}>Cancel</Text>
             </TouchableOpacity>
           </View>
@@ -1390,7 +1454,7 @@ export default function LogPage() {
             {availableBalls.length === 0 ? (
               <View style={styles.ballPickerEmpty}>
                 <Text style={styles.ballPickerEmptyText}>
-                  No balls configured.{'\n'}Tap Manage Balls below to add your arsenal.
+                  No balls configured.{'\n'}Tap Manage balls below to add your arsenal.
                 </Text>
               </View>
             ) : (
@@ -1414,12 +1478,14 @@ export default function LogPage() {
           </ScrollView>
           <View style={styles.manageBallsRow}>
             <TouchableOpacity activeOpacity={0.6}
+              style={styles.manageBallsTap}
+              accessibilityRole="button"
               onPress={() => {
                 pendingOpenSettings.current = true;
                 setBallPickerOpen(false);
               }}
             >
-              <Text style={styles.manageBallsText}>Manage Balls</Text>
+              <Text style={styles.manageBallsText}>Manage balls</Text>
             </TouchableOpacity>
           </View>
         </SafeAreaView>
@@ -1439,16 +1505,18 @@ export default function LogPage() {
       >
         <BlurView intensity={60} tint="dark" style={styles.resumeOverlay}>
           <Animated.View style={[styles.resumeSheet, resumeSheetStyle]}>
+            <View style={styles.resumeColumn}>
             <Text style={styles.resumeTitle}>Resume session?</Text>
             <Text style={styles.resumeSubtitle}>
               You have an unfinished session in progress.
             </Text>
-            <ScalePressable style={styles.resumeButton} onPress={resumeDraft}>
+            <ScalePressable style={styles.resumeButton} onPress={() => void resumeDraft()}>
               <Text style={styles.resumeButtonText}>Resume</Text>
             </ScalePressable>
             <ScalePressable style={styles.discardButton} onPress={confirmDiscardDraft}>
               <Text style={styles.discardButtonText}>Discard</Text>
             </ScalePressable>
+            </View>
           </Animated.View>
         </BlurView>
       </Modal>
@@ -1456,15 +1524,7 @@ export default function LogPage() {
       {/* ================================================================
           Settings Modal
       ================================================================ */}
-      <Modal
-        visible={settingsOpen}
-        animationType="slide"
-        supportedOrientations={['portrait', 'landscape']}
-        presentationStyle="pageSheet"
-        onRequestClose={() => setSettingsOpen(false)}
-      >
-        <SettingsContent onClose={() => setSettingsOpen(false)} />
-      </Modal>
+      <SettingsSheet visible={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </>
   );
 }
@@ -1495,8 +1555,9 @@ const styles = StyleSheet.create({
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'baseline',
-    marginBottom: 10,
+    alignItems: 'center',
+    minHeight: 44, // same with and without a link on the right
+    marginBottom: 2,
     paddingHorizontal: 4,
   },
   sectionTitle: { fontSize: 20, fontWeight: '600', color: '#FFFFFF' },
@@ -1512,40 +1573,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     marginBottom: 12,
   },
-  fieldRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 14,
-  },
+  // S16: the input side of an EditableField row (44pt tall; the row gives the height)
+  rowInput: { fontSize: 15, color: '#00CEC9' },
+  segmentRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 48, paddingVertical: 4 },
+  // S17: text links with a full 44pt tap area
+  linkTap: { minHeight: 44, justifyContent: 'center', paddingLeft: 12 },
   fieldLabel: { fontSize: 17, color: '#FFFFFF', fontWeight: '400' },
   fieldValueTeal: { fontSize: 17, color: '#00CEC9' },
-  fieldValueDim: { fontSize: 17, color: '#48484A' },
+  fieldValueDim: { fontSize: 17, color: '#8E8E93' },
   required: { color: '#FF453A' },
 
   // Inline text input (right-aligned, in fieldRow)
-  inlineInput: {
-    fontSize: 15,
-    color: '#00CEC9',
-    textAlign: 'right',
-    flex: 1,
-    marginLeft: 16,
-    padding: 0,
-  },
 
   // Date picker
-  pickerDoneRow: { alignItems: 'flex-end', paddingTop: 8, paddingRight: 2 },
-  pickerDoneText: { fontSize: 15, color: '#00CEC9', fontWeight: '600' },
-  datePicker: { marginBottom: 8 },
 
   // Week
-  weekInput: {
-    fontSize: 15,
-    color: '#00CEC9',
-    textAlign: 'right',
-    minWidth: 60,
-    padding: 0,
-  },
 
   // Made Cut
   madeCutBar: { width: 170 },
@@ -1576,26 +1618,17 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     marginBottom: 8,
   },
-  scoreRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
   scoreInput: {
     fontVariant: ['tabular-nums'], // v2.1 P10
     fontSize: 28,
     fontWeight: '300',
     color: '#FFFFFF',
-    textAlign: 'right',
-    minWidth: 90,
-    padding: 0,
   },
   ballRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 10,
+    minHeight: 48,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: '#38383A',
     marginBottom: 4,
@@ -1611,8 +1644,6 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   logFramesText: { fontSize: 15, color: '#FFFFFF' },
-  logFramesRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  framesLoggedBadge: { fontSize: 12, color: '#30D158', fontWeight: '600' },
 
   // Mini scorecard
   miniScorecardWrapper: {
@@ -1660,7 +1691,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 4,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: '#38383A',
   },
@@ -1695,8 +1727,10 @@ const styles = StyleSheet.create({
   ballPickerName: { flex: 1, fontSize: 15, color: '#FFFFFF' },
 
   // Manage Balls footer in ball picker
+  manageBallsTap: { minHeight: 44, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
   manageBallsRow: {
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 4,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: '#38383A',
     alignItems: 'center',
@@ -1714,8 +1748,9 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 20,
     padding: 24,
     paddingBottom: 48,
-    gap: 12,
   },
+  // A9-16: on the open screen the buttons stretched to ~900pt
+  resumeColumn: { gap: 12, width: '100%', maxWidth: 632, alignSelf: 'center' },
   resumeTitle: { fontSize: 20, fontWeight: '600', color: '#FFFFFF', textAlign: 'center' },
   resumeSubtitle: { fontSize: 15, color: '#8E8E93', textAlign: 'center', marginBottom: 8 },
   resumeButton: {

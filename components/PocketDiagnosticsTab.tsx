@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   View,
   Keyboard,
@@ -16,7 +16,9 @@ import { IconSymbol } from '@/components/ui/icon-symbol';
 import { readSessions } from '@/src/storage';
 import { onDataChanged } from '@/src/dataEvents';
 import { computeLeaveStats } from '@/src/leaveUtils';
-import { CARD_LEAVE_KEYS } from '@/src/leaveFixes';
+import { CARD_LEAVE_KEYS, mergeWashouts, type LeaveCount } from '@/src/leaveFixes';
+import { leaveConversionColor } from '@/src/bands';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import SegmentedControl from '@/components/v2/SegmentedControl';
 import { DIAGNOSTICS_V2 } from '@/src/referenceContent';
 
@@ -47,6 +49,9 @@ export interface DiagnosticsTabProps {
   data: DiagnosticsData;
   onUpdate: (updated: DiagnosticsData) => void;
   onSave: () => void;
+  /** P30: false while another sub-tab or tab is on screen. This page stays
+   *  mounted then, and must not re-read every session after each save. */
+  visible: boolean;
 }
 
 interface LeaveEntry {
@@ -55,6 +60,7 @@ interface LeaveEntry {
   converted: number;
   conversionPct: number;
   isSplit: boolean;
+  isWashout: boolean;
 }
 
 interface CardLeaveData {
@@ -99,20 +105,6 @@ function frequencyColor(tier: FrequencyTier): string {
   return '#FFD60A';
 }
 
-// Phase 31A (D8): same bands as Stats' per-leave rows (leaveConversionColor):
-// non-splits 80 / 60; splits green >= 40, orange >= 15, else grey -- never red,
-// most splits are low-percentage by nature.
-function conversionColor(pct: number, isSplit: boolean): string {
-  if (isSplit) {
-    if (pct >= 40) return '#30D158';
-    if (pct >= 15) return '#FF9F0A';
-    return '#8E8E93';
-  }
-  if (pct >= 80) return '#30D158';
-  if (pct >= 60) return '#FF9F0A';
-  return '#FF453A';
-}
-
 // ---------------------------------------------------------------------------
 // Main component
 // ---------------------------------------------------------------------------
@@ -121,7 +113,9 @@ export default function PocketDiagnosticsTab({
   data,
   onUpdate,
   onSave,
+  visible,
 }: DiagnosticsTabProps) {
+  const bottomInset = useSafeAreaInsets().bottom; // A9-12
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [mode, setMode] = useState<ViewMode>('reference');
   const [leaveEntries, setLeaveEntries] = useState<LeaveEntry[]>([]);
@@ -136,11 +130,13 @@ export default function PocketDiagnosticsTab({
   useEffect(() => onDataChanged((source) => {
     if (source === 'log' || source === 'history' || source === 'restore') setDataTick(n => n + 1);
   }), []);
+  const loadedTick = useRef(-1);
   useEffect(() => {
-    if (mode !== 'mydata') return;
+    if (mode !== 'mydata' || !visible || loadedTick.current === dataTick) return;
     let active = true;
     readSessions().then(sessions => {
       if (!active) return;
+      loadedTick.current = dataTick;
       const result = computeLeaveStats(sessions) as {
         leaves: LeaveEntry[];
         hasPinData: boolean;
@@ -150,9 +146,12 @@ export default function PocketDiagnosticsTab({
       setLeavesLoading(false);
     });
     return () => { active = false; };
-  }, [mode, dataTick]);
+  }, [mode, dataTick, visible]);
 
   // ---- Helpers --------------------------------------------------------------
+
+  // A5-1: every washout shape counts for the Washout card.
+  const cardLeaves: (LeaveCount & { isSplit?: boolean })[] = mergeWashouts(leaveEntries);
 
   function getCardLeaveData(cardName: string): CardLeaveData {
     const keys = CARD_LEAVE_KEYS[cardName] ?? [];
@@ -162,13 +161,11 @@ export default function PocketDiagnosticsTab({
     let totalCount = 0;
     let totalConverted = 0;
     let allSplits = true;
-    for (const key of keys) {
-      const entry = leaveEntries.find(l => l.name === key);
-      if (entry) {
-        totalCount += entry.count;
-        totalConverted += entry.converted;
-        if (!entry.isSplit) allSplits = false;
-      }
+    for (const entry of cardLeaves) {
+      if (!keys.includes(entry.name)) continue;
+      totalCount += entry.count;
+      totalConverted += entry.converted;
+      if (!entry.isSplit) allSplits = false;
     }
     if (totalCount === 0) return none;
     return {
@@ -301,7 +298,7 @@ export default function PocketDiagnosticsTab({
       {mode === 'reference' && (
         <ScrollView
           style={s.scroll}
-          contentContainerStyle={s.content}
+          contentContainerStyle={[s.content, { paddingBottom: 40 + bottomInset }]}
           showsVerticalScrollIndicator={false}
           keyboardDismissMode="interactive"
           keyboardShouldPersistTaps="handled"
@@ -315,6 +312,8 @@ export default function PocketDiagnosticsTab({
                   style={s.cardHeader}
                   onPress={() => toggleCard(originalIndex)}
                   activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: isOpen }}
                 >
                   <Text style={s.cardName}>{card.name}</Text>
                   <View style={[s.freqDot, { backgroundColor: frequencyColor(card.frequency) }]} />
@@ -347,7 +346,7 @@ export default function PocketDiagnosticsTab({
           ) : (
             <ScrollView
               style={s.scroll}
-              contentContainerStyle={s.content}
+              contentContainerStyle={[s.content, { paddingBottom: 40 + bottomInset }]}
               showsVerticalScrollIndicator={false}
               keyboardDismissMode="interactive"
               keyboardShouldPersistTaps="handled"
@@ -361,12 +360,15 @@ export default function PocketDiagnosticsTab({
                 return (
                   <View
                     key={originalIndex}
-                    style={[s.card, !leaveData.hasData && s.cardDimmed]}
+                    style={s.card}
                   >
                     <TouchableOpacity
-                      style={s.cardHeader}
+                      // A9-14: only the closed header is dimmed, never open text
+                      style={[s.cardHeader, !leaveData.hasData && !isOpen && s.cardDimmed]}
                       onPress={() => toggleCard(originalIndex)}
                       activeOpacity={0.7}
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded: isOpen }}
                     >
                       <Text style={[s.cardName, !leaveData.hasData && s.cardNameDim]}>
                         {card.name}
@@ -378,7 +380,7 @@ export default function PocketDiagnosticsTab({
                           <Text
                             style={[
                               s.myDataConv,
-                              { color: conversionColor(leaveData.conversionPct, leaveData.isSplit) },
+                              { color: leaveConversionColor(Math.round(leaveData.conversionPct), leaveData.isSplit) },
                             ]}
                           >
                             {Math.round(leaveData.conversionPct)}%
@@ -460,7 +462,7 @@ const s = StyleSheet.create({
     overflow: 'hidden',
   },
   cardDimmed: {
-    opacity: 0.4,
+    opacity: 0.7,
   },
 
   // Collapsed header
@@ -519,11 +521,11 @@ const s = StyleSheet.create({
     marginBottom: 4,
   },
   fieldInput: {
-    fontSize: 14,
+    fontSize: 16,
     color: '#FFFFFF',
     padding: 0,
-    minHeight: 20,
-    lineHeight: 20,
+    minHeight: 22,
+    lineHeight: 22,
   },
 
   // My Data overlay
@@ -546,7 +548,7 @@ const s = StyleSheet.create({
   },
   myDataNone: {
     fontSize: 15,
-    color: '#48484A',
+    color: '#8E8E93',
     flexShrink: 0,
   },
   myDataBarTrack: {

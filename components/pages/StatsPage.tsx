@@ -3,7 +3,6 @@ import { PIN_ROWS } from '@/src/pinLayout';
 import {
   View,
   Text,
-  Modal,
   TouchableOpacity,
   StyleSheet,
   ScrollView,
@@ -11,7 +10,10 @@ import {
 } from 'react-native';
 import { useNavigation, useFocusEffect } from 'expo-router/react-navigation';
 import { useIsFocused } from 'expo-router';
-import SettingsContent from '@/components/SettingsContent';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import SettingsSheet from '@/components/v2/SettingsSheet';
+import { emptyCopy } from '@/src/emptyCopy';
+import { animateNextLayout } from '@/src/v2/motion';
 import FilterHeader from '@/components/v2/FilterHeader';
 import SegmentedControl from '@/components/v2/SegmentedControl';
 import { usePageWidth, useSideInsets, usePageVisible } from '@/src/v2/page';
@@ -80,6 +82,8 @@ interface LeaveEntry {
 }
 
 // --- Chart Config (defined outside component — stable reference) ---
+// S14: chart-kit draws a line at 20% unless its dataset has a color of its own.
+const CHART_LINE = () => '#00CEC9';
 const CHART_CONFIG = {
   backgroundColor: '#000000',
   backgroundGradientFrom: '#000000',
@@ -105,15 +109,11 @@ const CHART_CONFIG = {
 };
 
 
-const TYPE_FULL_LABEL: Record<Exclude<TypeFilter, 'all'>, string> = {
-  league: 'League',
-  tournament: 'Tournament',
-  practice: 'Practice',
-  makeup: 'Makeup',
-};
-
 // --- Leave stats helpers ---
 const LEAVE_PIN_ROWS = PIN_ROWS; // src/pinLayout.ts (N9)
+
+/** "1 game", "4 games" (A5-10). */
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 function LeaveMiniPinDeck({ pins }: { pins: number[] }) {
   const pinSet = new Set(pins);
@@ -144,7 +144,7 @@ function LeaveRow({ leave, showBorder }: { leave: LeaveEntry; showBorder: boolea
         </View>
         <Text style={styles.leaveCount}>× {leave.count}</Text>
       </View>
-      <Text style={[styles.leaveConvPct, { color: leaveConversionColor(leave.conversionPct, leave.isSplit) }]}>
+      <Text style={[styles.leaveConvPct, { color: leaveConversionColor(Math.round(leave.conversionPct), leave.isSplit) }]}>
         {Math.round(leave.conversionPct)}%
       </Text>
     </View>
@@ -176,17 +176,19 @@ const COMPARE_ROWS: {
 
 function fmtMetric(v: number | null, fmt: CmpFmt): string {
   if (v == null) return '—';
-  if (fmt === 'pct') return `${Math.round(v)}%`;
+  if (fmt === 'pct') return `${v.toFixed(0)}%`;
   if (fmt === 'avg2') return v.toFixed(2);
   return v.toFixed(1);
 }
 
-// Signed delta rounded to the row's display precision, so colour and text agree
-// (a raw delta that rounds to 0 must read as neutral "0", not a coloured arrow).
-function deltaValue(d: number, fmt: CmpFmt): number {
-  if (fmt === 'pct') return Math.round(d);
-  if (fmt === 'avg2') return Number(d.toFixed(2));
-  return Number(d.toFixed(1));
+// The gap between the two numbers ON SCREEN (A5-3): both are rounded first, so
+// "41% 40%" always reads +1. Rounding the exact gap instead was off by one from
+// the numbers beside it in a quarter of the rows. (The second rounding only
+// clears floating-point dust.)
+function deltaValue(a: number, b: number, fmt: CmpFmt): number {
+  const digits = fmt === 'pct' ? 0 : fmt === 'avg2' ? 2 : 1;
+  const shown = (v: number) => Number(v.toFixed(digits));
+  return Number((shown(a) - shown(b)).toFixed(digits));
 }
 
 // --- Leaves sort ---
@@ -238,7 +240,8 @@ function GridCell({
           {value}
         </Text>
       )}
-      <Text style={styles.gridCellLabel} numberOfLines={1}>{label}</Text>
+      {/* A9-11: "Bounce-back" is a hair too wide for a cover-screen cell */}
+      <Text style={styles.gridCellLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{label}</Text>
     </View>
   );
 }
@@ -292,7 +295,7 @@ function GoalPathCard({ path, onOpenSettings }: { path: GoalPath; onOpenSettings
       <View style={styles.leavesCard}>
         <Text style={styles.leavesTitle}>{title}</Text>
         <Text style={[styles.pathBig, { color }]}>{avg != null ? avg.toFixed(1) : '—'}</Text>
-        <Text style={styles.pathCaption}>final league average · {path.gamesBowled} games</Text>
+        <Text style={styles.pathCaption}>final league average · {count(path.gamesBowled, 'game')}</Text>
         {diff != null && (
           <PathRow label="vs goal" value={`${diff >= 0 ? '+' : '−'}${Math.abs(diff).toFixed(1)}`} last />
         )}
@@ -317,7 +320,7 @@ function GoalPathCard({ path, onOpenSettings }: { path: GoalPath; onOpenSettings
         )}
         <PathRow
           label="League average"
-          value={path.currentAvg != null ? `${path.currentAvg.toFixed(1)} · ${path.gamesBowled} games` : '—'}
+          value={path.currentAvg != null ? `${path.currentAvg.toFixed(1)} · ${count(path.gamesBowled, 'game')}` : '—'}
         />
         <PathRow label="Weeks left" value={`${path.weeksLeft} of ${path.weeks}`} last />
       </View>
@@ -344,7 +347,7 @@ function LeakRow({
 }) {
   const pct = bucket.attempts > 0 ? (bucket.made / bucket.attempts) * 100 : null;
   const color =
-    pct != null && bucket.attempts >= LEAK_MIN_ATTEMPTS ? leaveConversionColor(pct, false) : '#FFFFFF';
+    pct != null && bucket.attempts >= LEAK_MIN_ATTEMPTS ? leaveConversionColor(Math.round(pct), false) : '#FFFFFF';
   return (
     <View style={[styles.leakRow, border && styles.leaveListRowBorder]}>
       <View style={[styles.ballStatInfo, indent && styles.leakIndent]}>
@@ -378,11 +381,13 @@ function SpareLeakCard({ leak, avg, target }: { leak: SpareLeak; avg: number | n
         ? `More than your whole gap to ${target}`
         : `About ${Math.round((total / gap) * 100)}% of your gap to ${target}`;
   }
-  const perPinGame = (b: SpareBucket) => (leak.gamesWithPins > 0 ? b.pinsLost / leak.gamesWithPins : null);
+  // Per framed game, like the Single pins row they belong to: dividing by the
+  // games with pin data could make one part bigger than the whole (A5-10).
+  const partOfSingles = (b: SpareBucket) => b.pinsLost / leak.gamesWithFrames;
   const rows: { label: string; bucket: SpareBucket; perGame: number | null; indent?: boolean }[] = [];
   if (leak.single.attempts > 0) rows.push({ label: 'Single pins', bucket: leak.single, perGame: leak.singlePerGame });
-  if (leak.tenPin.attempts > 0) rows.push({ label: '10 pin', bucket: leak.tenPin, perGame: perPinGame(leak.tenPin), indent: true });
-  if (leak.sevenPin.attempts > 0) rows.push({ label: '7 pin', bucket: leak.sevenPin, perGame: perPinGame(leak.sevenPin), indent: true });
+  if (leak.tenPin.attempts > 0) rows.push({ label: '10 pin', bucket: leak.tenPin, perGame: partOfSingles(leak.tenPin), indent: true });
+  if (leak.sevenPin.attempts > 0) rows.push({ label: '7 pin', bucket: leak.sevenPin, perGame: partOfSingles(leak.sevenPin), indent: true });
   if (leak.multi.attempts > 0) rows.push({ label: 'Multi-pin', bucket: leak.multi, perGame: leak.multiPerGame });
   return (
     <View style={styles.leavesCard}>
@@ -600,7 +605,7 @@ function SeasonRecapCard({ recap, label }: { recap: SeasonRecap; label: string }
   return (
     <View style={styles.leavesCard}>
       <Text style={styles.leavesTitle}>Season recap</Text>
-      <Text style={styles.pathCaption}>{label} · {recap.games} games</Text>
+      <Text style={styles.pathCaption}>{label} · {count(recap.games, 'game')}</Text>
       <View style={styles.pathRows}>
         <PathRow label="Average" value={recap.avg != null ? recap.avg.toFixed(1) : '—'} />
         <PathRow
@@ -617,7 +622,7 @@ function SeasonRecapCard({ recap, label }: { recap: SeasonRecap; label: string }
         />
         <PathRow
           label="Most used ball"
-          value={recap.topBall ? `${recap.topBall.name} · ${recap.topBall.games} games` : '—'}
+          value={recap.topBall ? `${recap.topBall.name} · ${count(recap.topBall.games, 'game')}` : '—'}
           last
         />
       </View>
@@ -628,13 +633,16 @@ function SeasonRecapCard({ recap, label }: { recap: SeasonRecap; label: string }
 function MissCard({ miss }: { miss: MissStats }) {
   if (miss.taggedGames === 0) return null;
   const total = MISS_TAGS.reduce((n, t) => n + miss.counts[t], 0);
-  const top = [...MISS_TAGS].sort((a, b) => miss.counts[b] - miss.counts[a])[0];
+  const [top, second] = [...MISS_TAGS].sort((a, b) => miss.counts[b] - miss.counts[a]);
+  // One tag, or a tie, is not a "most common miss" (A5-10: Yank won every tie).
+  const clear = total >= 3 && miss.counts[top] > miss.counts[second];
+  const where = `${total} tagged in ${count(miss.taggedGames, 'game')}`;
   return (
     <View style={styles.leavesCard}>
       <Text style={styles.leavesTitle}>Misses</Text>
-      <Text style={styles.pathBig}>{MISS_LABELS[top]}</Text>
+      <Text style={styles.pathBig}>{clear ? MISS_LABELS[top] : total}</Text>
       <Text style={styles.pathCaption}>
-        your most common miss · {total} tagged in {miss.taggedGames} game{miss.taggedGames === 1 ? '' : 's'}
+        {clear ? `your most common miss · ${where}` : `${total === 1 ? 'miss' : 'misses'} ${where.replace(`${total} `, '')}`}
       </Text>
       <View style={styles.pathRows}>
         {MISS_TAGS.map((t) => (
@@ -666,7 +674,7 @@ function MissCard({ miss }: { miss: MissStats }) {
 }
 
 function SpeedCard({ speed }: { speed: SpeedStats }) {
-  if (speed.games < 3 || speed.avgSpeed == null || speed.median == null) return null;
+  if (speed.games < 3 || speed.avgSpeed == null || speed.slowerMax == null) return null;
   return (
     <View style={styles.leavesCard}>
       <Text style={styles.leavesTitle}>Ball speed</Text>
@@ -674,11 +682,11 @@ function SpeedCard({ speed }: { speed: SpeedStats }) {
       <Text style={styles.pathCaption}>average over {speed.games} games with a speed logged</Text>
       <View style={styles.pathRows}>
         <PathRow
-          label={`Faster than ${speed.median.toFixed(1)}`}
+          label={`Faster than ${speed.slowerMax.toFixed(1)}`}
           value={speed.fasterAvg != null ? `${speed.fasterAvg.toFixed(1)} avg` : '—'}
         />
         <PathRow
-          label={`${speed.median.toFixed(1)} or slower`}
+          label={`${speed.slowerMax.toFixed(1)} or slower`}
           value={speed.slowerAvg != null ? `${speed.slowerAvg.toFixed(1)} avg` : '—'}
           last
         />
@@ -699,13 +707,13 @@ function LanesCard({ conditions, houses }: { conditions: ConditionRow[]; houses:
             <PathRow
               key={r.key}
               label={r.label}
-              value={`${r.avg.toFixed(1)} · ${r.games} games`}
+              value={`${r.avg.toFixed(1)} · ${count(r.games, 'game')}`}
               last={i === conditions.length - 1 && houses.length < 2}
             />
           ))}
         {houses.length >= 2 &&
           houses.map((h, i) => (
-            <PathRow key={h.house} label={h.house} value={`${h.avg.toFixed(1)} · ${h.games} games`} last={i === houses.length - 1} />
+            <PathRow key={h.house} label={h.house} value={`${h.avg.toFixed(1)} · ${count(h.games, 'game')}`} last={i === houses.length - 1} />
           ))}
       </View>
     </View>
@@ -751,7 +759,7 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Season selection is not persisted — reset to the current season on each
   // focus (see focus effect). ALL_TIME is a safe pre-load default.
-  const [seasonSel, setSeasonSel] = useState<SeasonSelection>(ALL_TIME);
+  const [pickedSeason, setSeasonSel] = useState<SeasonSelection>(ALL_TIME);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [sessions, setSessions] = useState<Session[]>([]);
   const [settings, setSettings] = useState<Settings>({});
@@ -769,6 +777,7 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
   // F1/F2): pad the page by them, and size the charts to this page's width
   // (half the window when the open screen shows two pages).
   const insets = useSideInsets();
+  const bottomInset = useSafeAreaInsets().bottom;
   const pageWidth = usePageWidth();
   // Cover landscape: hero column on the left, Striking + Spares on the right.
   const wide = useLayoutClass().layout === 'compactWide' && !embedded;
@@ -847,6 +856,13 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
   }, [onScreen]);
 
   const seasons = useMemo(() => getSeasons(settings), [settings]);
+  // A6-4: a season deleted in Settings while it's selected here falls back to
+  // the current one (it used to show every session under a header reading just
+  // "Season"). Worked out while drawing, so there is no in-between view.
+  const seasonSel: SeasonSelection =
+    pickedSeason === ALL_TIME || seasons.some((s) => s.id === pickedSeason)
+      ? pickedSeason
+      : currentSeason(seasons, todayISO())?.id ?? ALL_TIME;
   // Season pills: most-recent season first (leftmost = the default selection),
   // then All-Time. Uses each season's `short` label.
   const seasonPills = useMemo(() => {
@@ -967,6 +983,7 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
       season.weeks,
       undefined,
       finished,
+      season.start,
     );
     // A finished season with no league games has nothing to show.
     if (path.status === 'done' && path.gamesBowled === 0) return null;
@@ -991,9 +1008,13 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
       firstBall: cell(advancedStats.firstBallAvg, 1, '', CELL_BANDS.firstBall),
       strike: cell(fs?.strikeRate, 1, '%', CELL_BANDS.strike),
       doubles: cell(advancedStats.doublesPct, 0, '%', CELL_BANDS.doubles),
-      spare: cell(fs?.spareRate, 1, '%', CELL_BANDS.spare),
+      // All strikes: no spare chance yet, so a dash -- not a lock, not 0%.
+      spare: fs && fs.spareRate == null ? { text: '—', color: undefined } : cell(fs?.spareRate, 1, '%', CELL_BANDS.spare),
       opensPerGame: cell(fs?.opensPerGame, 1, '', CELL_BANDS.opensPerGame),
-      bounceBack: cell(advancedStats.bounceBackPct, 0, '%', CELL_BANDS.bounceBack),
+      bounceBack:
+        fs && advancedStats.bounceBackPct == null
+          ? { text: '—', color: undefined }
+          : cell(advancedStats.bounceBackPct, 0, '%', CELL_BANDS.bounceBack),
       // Clean shows N/M, not a %, so band on the exact share (19.6% is not 20%).
       cleanColor: gated && cleanPct != null ? bandColor(cleanPct, CELL_BANDS.clean) : undefined,
     };
@@ -1017,14 +1038,15 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
   }, [seasonSel, seasons, sessions, typeFilter]);
 
   // Leaves sorted by the active toggle. Opportunity = count × (1 − conversion
-  // rate) = the raw number of missed makeable chances. No persisted preference.
+  // rate) = the raw number of missed makeable chances; splits come after them,
+  // however many were missed. No persisted preference.
   const sortedLeaves = useMemo<LeaveEntry[]>(() => {
     const arr = [...leaveStats.leaves];
     if (leaveSort === 'opportunity') {
       arr.sort((a, b) => {
         const oa = a.count * (1 - a.conversionPct / 100);
         const ob = b.count * (1 - b.conversionPct / 100);
-        return ob - oa || b.count - a.count;
+        return Number(a.isSplit) - Number(b.isSplit) || ob - oa || b.count - a.count;
       });
     } else if (leaveSort === 'conv') {
       arr.sort((a, b) => b.conversionPct - a.conversionPct || b.count - a.count);
@@ -1044,13 +1066,12 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
     return { text: `${diff.toFixed(1)} vs target`, color: '#FF453A' };
   }, [metrics, settings.targetAverage]);
 
-  const emptyTitle =
-    // v2.1 P11: lower-case type mid-sentence ("No league sessions")
-    typeFilter === 'all' ? 'No sessions yet' : `No ${TYPE_FULL_LABEL[typeFilter].toLowerCase()} sessions`;
-  const emptySubtitle =
-    typeFilter === 'all'
-      ? 'Log your first session to see stats here.'
-      : 'Nothing matches this filter yet.';
+  const empty = emptyCopy(
+    typeFilter,
+    seasonSel === ALL_TIME ? null : seasons.find((x) => x.id === seasonSel)?.label ?? null,
+    sessions.length > 0,
+    'Log your first session to see stats here.',
+  );
 
   return (
     <>
@@ -1058,11 +1079,15 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
         style={styles.scroll}
         contentContainerStyle={[
           styles.content,
-          { paddingLeft: 16 + insets.left, paddingRight: 16 + insets.right },
+          // A9-12: the last card clears the floating tab bar (iOS only insets the
+          // first scroll view of a tab, and in Log | Stats that is Log).
+          { paddingLeft: 16 + insets.left, paddingRight: 16 + insets.right, paddingBottom: 40 + bottomInset },
         ]}
         showsVerticalScrollIndicator={false}
       >
         {/* Phase 28 WP4: season menu + type segmented control (replaces the pills). */}
+        {/* A6-5: hidden until the first load, or it says "All-Time" for a moment. */}
+        <View style={loading && styles.hidden} pointerEvents={loading ? 'none' : 'auto'}>
         <FilterHeader
           seasonOptions={seasonPills}
           season={seasonSel}
@@ -1076,6 +1101,7 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
             setTypeFilter(t);
           }}
         />
+        </View>
 
         {loading ? (
           <View style={styles.centered}>
@@ -1084,8 +1110,8 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
         ) : !metrics ? (
           <View style={styles.centered}>
             <IconSymbol name="chart.bar.fill" size={52} color="#48484A" />
-            <Text style={styles.emptyTitle}>{emptyTitle}</Text>
-            <Text style={styles.emptySubtitle}>{emptySubtitle}</Text>
+            <Text style={styles.emptyTitle}>{empty.title}</Text>
+            <Text style={styles.emptySubtitle}>{empty.subtitle}</Text>
             {goalPath && (
               <View style={styles.emptyPath}>
                 <GoalPathCard path={goalPath} onOpenSettings={() => setSettingsOpen(true)} />
@@ -1117,7 +1143,7 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
                   </Text>
                 )}
                 <Text style={styles.heroMeta}>
-                  {metrics.gameCount} games · {metrics.sessionCount} sessions
+                  {count(metrics.gameCount, 'game')} · {count(metrics.sessionCount, 'session')}
                 </Text>
               </View>
               <View style={[styles.heroRows, styles.heroRowsWide, !wide && styles.heroRowsSide]}>
@@ -1186,7 +1212,7 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
                 }
                 color={
                   leaveStats.hasPinData && leaveStats.makeableSparePct != null
-                    ? makeableColor(leaveStats.makeableSparePct)
+                    ? makeableColor(Math.round(leaveStats.makeableSparePct))
                     : undefined
                 }
               />
@@ -1238,17 +1264,20 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
                 <LineChart
                   data={{
                     labels: seriesChartPoint.labels,
-                    datasets: [{ data: seriesChartPoint.data, strokeWidth: 2 }],
+                    datasets: [{ data: seriesChartPoint.data, strokeWidth: 2, color: CHART_LINE }],
                   }}
                   width={chartWidth}
-                  height={100}
+                  // S15: chart-kit puts the dates below a 100pt chart's edge, where
+                  // they were cut off. 120 with the labels nudged up fits them.
+                  height={120}
+                  xLabelsOffset={-6}
                   chartConfig={CHART_CONFIG}
                   bezier
                   withInnerLines
                   withVerticalLines={false}
                   withDots={seriesChartPoint.data.length <= 30}
                   withOuterLines={false}
-                  style={styles.chart}
+                  style={styles.seriesChart}
                 />
               ) : (
                 <View style={styles.chartEmpty}>
@@ -1302,7 +1331,7 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
                 <LineChart
                   data={{
                     labels: gameChartPoint.labels,
-                    datasets: [{ data: gameChartPoint.data, strokeWidth: 2 }],
+                    datasets: [{ data: gameChartPoint.data, strokeWidth: 2, color: CHART_LINE }],
                   }}
                   width={chartWidth}
                   height={100}
@@ -1340,7 +1369,7 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
                       <Text style={styles.ballStatName}>{bs.ball}</Text>
                       <Text style={styles.ballStatCount}>{bs.count} game{bs.count !== 1 ? 's' : ''}</Text>
                     </View>
-                    <Text style={[styles.ballStatAvg, { color: avgColor(bs.avg) }]}>
+                    <Text style={[styles.ballStatAvg, { color: avgColor(Number(bs.avg.toFixed(1))) }]}>
                       {bs.avg.toFixed(1)}
                     </Text>
                   </View>
@@ -1367,7 +1396,7 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
                       <Text style={styles.ballStatName}>{gs.label}</Text>
                       <Text style={styles.ballStatCount}>{gs.count} game{gs.count !== 1 ? 's' : ''}</Text>
                     </View>
-                    <Text style={[styles.ballStatAvg, { color: avgColor(gs.avg) }]}>
+                    <Text style={[styles.ballStatAvg, { color: avgColor(Number(gs.avg.toFixed(1))) }]}>
                       {gs.avg.toFixed(1)}
                     </Text>
                   </View>
@@ -1405,9 +1434,11 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
                 ))}
                 {sortedLeaves.length > LEAVES_FIRST && (
                   <TouchableOpacity activeOpacity={0.6}
-                    onPress={() =>
-                      setLeavesShown(n => (n >= sortedLeaves.length ? LEAVES_FIRST : n + LEAVES_PAGE))
-                    }
+                    onPress={() => {
+                      animateNextLayout();
+                      setLeavesShown(n => (n >= sortedLeaves.length ? LEAVES_FIRST : n + LEAVES_PAGE));
+                    }}
+                    accessibilityRole="button"
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     style={styles.showAllRow}
                   >
@@ -1455,7 +1486,7 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
                   let deltaText = '—';
                   let deltaColor = '#48484A';
                   if (showDelta) {
-                    const dv = deltaValue((av as number) - (bv as number), row.fmt);
+                    const dv = deltaValue(av as number, bv as number, row.fmt);
                     const mag = Math.abs(dv);
                     const body =
                       row.fmt === 'pct' ? String(mag) : row.fmt === 'avg2' ? mag.toFixed(2) : mag.toFixed(1);
@@ -1478,16 +1509,7 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
         )}
       </ScrollView>
 
-      {/* Settings Modal */}
-      <Modal
-        visible={settingsOpen}
-        animationType="slide"
-        supportedOrientations={['portrait', 'landscape']}
-        presentationStyle="pageSheet"
-        onRequestClose={() => setSettingsOpen(false)}
-      >
-        <SettingsContent onClose={() => setSettingsOpen(false)} />
-      </Modal>
+      <SettingsSheet visible={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </>
   );
 }
@@ -1502,6 +1524,8 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     paddingBottom: 40,
   },
+
+  hidden: { opacity: 0 },
 
   // States
   centered: {
@@ -1621,11 +1645,12 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingVertical: 18,
   },
+  // P27 / A9-14: these notes were 11pt at 2.3:1 on black
   naText: {
-    color: '#48484A',
-    fontSize: 11,
+    color: '#8E8E93',
+    fontSize: 13,
     textAlign: 'center',
-    lineHeight: 15,
+    lineHeight: 18,
   },
 
   // Charts
@@ -1634,6 +1659,7 @@ const styles = StyleSheet.create({
   chart: {
     borderRadius: 0,
   },
+  seriesChart: { borderRadius: 0, paddingTop: 10 },
   chartEmpty: {
     height: 80,
     alignItems: 'center',
@@ -1641,7 +1667,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   chartEmptyText: {
-    color: '#48484A',
+    color: '#8E8E93',
     fontSize: 14,
     textAlign: 'center',
   },

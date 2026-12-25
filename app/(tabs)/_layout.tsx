@@ -1,4 +1,5 @@
-import * as Haptics from 'expo-haptics';
+import { useIsFocused } from 'expo-router';
+import { haptic } from '@/src/haptics';
 import { NativeTabs } from 'expo-router/native-tabs';
 import { View, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,6 +22,10 @@ export default function TabLayout() {
   // empty middle, just above the tab capsule; with a bottom tab bar (open
   // portrait) it uses iOS's own bottom accessory.
   const live = useLiveGame();
+  // S11: false from the moment Log Frames (or any screen over the tabs) is
+  // pushed, before it has slid in. A second tap on the Live button in that gap
+  // used to push a second copy of all four tabs over the game.
+  const onTop = useIsFocused();
   const insets = useSafeAreaInsets();
   const railSide: 'left' | 'right' | null =
     insets.right >= RAIL_MIN_INSET ? 'right' : insets.left >= RAIL_MIN_INSET ? 'left' : null;
@@ -31,13 +36,13 @@ export default function TabLayout() {
       preferredPlacement="automatic"
       screenListeners={{
         tabPress: () => {
-          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          haptic.tap();
         },
       }}
     >
       {live && !railSide && (
         <NativeTabs.BottomAccessory>
-          <LiveGameButton gameNumber={live.gameIndex + 1} />
+          <LiveGameButton gameNumber={live.gameIndex + 1} enabled={onTop} />
         </NativeTabs.BottomAccessory>
       )}
       <NativeTabs.Trigger name="log">
@@ -57,7 +62,7 @@ export default function TabLayout() {
         <NativeTabs.Trigger.Label>Reference</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
     </NativeTabs>
-    {live && railSide && <LiveGameRailButton gameNumber={live.gameIndex + 1} side={railSide} />}
+    {live && railSide && <LiveGameRailButton gameNumber={live.gameIndex + 1} side={railSide} enabled={onTop} />}
     </View>
   );
 }

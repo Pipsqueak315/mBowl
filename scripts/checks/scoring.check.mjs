@@ -75,6 +75,13 @@ eq(undone, { throws: ['7'], note: 'n', throwNotes: { 0: 'a' }, pinsStanding: [pi
 const cleared = G.removeLastThrow(undone);
 eq([cleared.throws, cleared.throwNotes, cleared.missTag, cleared.note], [[], {}, undefined, 'n'], 'undo the first ball: the miss tag goes too, the frame note stays');
 
+// --- S12 / A4-3: a saved game's own score, and "only a tag changed" ---
+const saved190 = [...all(9, () => ({ throws: ['9', '/'] })), { throws: ['9', '/', '9'] }];
+eq([G.framedScore(saved190), G.framedScore(saved190.slice(0, 9)), G.framedScore(null), G.framedScore([])], [190, null, null, null], 'a whole saved game gives its score back');
+eq(G.sameThrows(saved190, saved190.map((x, i) => (i ? x : { ...x, missTag: 'yank', note: 'n' }))), true, 'a tag or a note is not a new score');
+eq(G.sameThrows(saved190, saved190.map((x, i) => (i ? x : { throws: ['8', '/'] }))), false, 'a changed ball is');
+eq(G.sameThrows(null, saved190), false, 'frames added to a game without any are new');
+
 // Keypad chips in frames 1-9
 const keys = (...first) => [...G.getAvailableChips(game(f(...first)), 0)].sort().join('');
 eq(keys(), ['X', '—', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].sort().join(''), 'first ball: everything');

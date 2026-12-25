@@ -46,6 +46,29 @@ export function formatShortDate(iso?: string | null, blank = '—'): string {
   return d ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : blank;
 }
 
+/** Oldest first. The saved list is newest first, so two nights on the same date
+ *  must come out in the order they were bowled: reverse, then sort (A6-6). */
+export function byDateAscending<T extends { date: string }>(list: readonly T[]): T[] {
+  return [...list].reverse().sort((a, b) => a.date.localeCompare(b.date));
+}
+
+// S19 / S10: is a form's date left over from an earlier night? Not in the small
+// hours (before 5 am a league night can still be running past midnight), unless
+// it has been 12 h since the date was last seen to be today.
+const STALE_MS = 12 * 60 * 60 * 1000;
+const NIGHT_ENDS_HOUR = 5;
+export function formDateIsStale(formDate: Date, lastCurrentAt: number, now: Date): boolean {
+  if (toISODate(formDate) === toISODate(now)) return false;
+  return now.getHours() >= NIGHT_ENDS_HOUR || now.getTime() - lastCurrentAt >= STALE_MS;
+}
+
+/** S10: an unfinished session from an earlier day with nothing bowled in it yet
+ *  (only an opponent typed ahead). Its date could be right (entered late) or old
+ *  (prepped the day before), so the app asks. A date still to come was picked. */
+export function shouldAskAboutDate(draftDate: Date, hasGameContent: boolean, now: Date): boolean {
+  return !hasGameContent && toISODate(draftDate) < toISODate(now);
+}
+
 const DEFAULT_SEASON_START = '2025-09-06';
 
 /** 1-based week number of `d`, counted from a start day. Before it = week 1. */

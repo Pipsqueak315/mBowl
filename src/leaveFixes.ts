@@ -16,7 +16,7 @@ export const CARD_LEAVE_KEYS: Record<string, string[]> = {
   'Ringing 7 pin': ['7 Pin'],
   'Big 4 (4-6-7-10)': ['Big 4'],
   '6-7-10': ['6-7-10'],
-  Washout: [],
+  Washout: ['Washout'], // every washout shape, see mergeWashouts
   'Corner pin (7 or 10)': ['7 Pin', '10 Pin'],
   '2-8-10 bucket': ['2-8-10 Bucket'],
   '2-4-5-8 bucket': ['2-4-5-8 Bucket'],
@@ -36,6 +36,24 @@ export interface LeaveCount {
   name: string;
   count: number;
   converted: number;
+  isWashout?: boolean;
+}
+
+/** A5-1: "washout" is a family (1-2-10, 1-2-4-10, 1-3-7...), each shape its own
+ *  leave, so the Washout card never found any. For the cards only, all shapes
+ *  become one leave called "Washout"; the Leaves list keeps the pin numbers. */
+export function mergeWashouts<T extends LeaveCount>(leaves: readonly T[]): LeaveCount[] {
+  const out: LeaveCount[] = [];
+  const all: LeaveCount = { name: 'Washout', count: 0, converted: 0, isWashout: true };
+  for (const l of leaves) {
+    if (!l.isWashout) out.push(l);
+    else {
+      all.count += l.count;
+      all.converted += l.converted;
+    }
+  }
+  if (all.count > 0) out.push(all);
+  return out;
 }
 
 export interface LeaveFix {
@@ -91,7 +109,7 @@ export function topLeaveFixes(leaves: LeaveCount[], cards: FixCard[], n = 3): Le
   if (total === 0) return [];
   const out: LeaveFix[] = [];
   const used = new Set<string>();
-  for (const l of [...leaves].sort((a, b) => b.count - a.count)) {
+  for (const l of mergeWashouts(leaves).sort((a, b) => b.count - a.count)) {
     const card = cardForLeave(l.name, cards);
     if (!card || !card.fix.trim() || used.has(card.name)) continue;
     used.add(card.name);

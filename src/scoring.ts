@@ -363,6 +363,23 @@ export function throwEntriesToFrameData(entries: ThrowEntry[]): FrameData[] {
   return result;
 }
 
+// The score a game's saved frames add up to, or null when they aren't a whole
+// game. S12: a score field cleared by accident is filled back from this.
+export function framedScore(frames: ThrowEntry[] | null | undefined): number | null {
+  if (!frames || frames.length === 0) return null;
+  return calculateScores(throwEntriesToFrameData(frames))[9];
+}
+
+// Same balls, whatever else changed (a note, a miss tag, pins). A4-3: opening
+// "Edit frames" just to tag a miss must not undo a score Marcus overrode.
+export function sameThrows(
+  a: readonly Pick<ThrowEntry, 'throws'>[] | null | undefined,
+  b: readonly Pick<ThrowEntry, 'throws'>[] | null | undefined,
+): boolean {
+  const key = (list: typeof a) => JSON.stringify((list ?? []).map((f) => f?.throws ?? []));
+  return !!a && a.length > 0 && key(a) === key(b);
+}
+
 // Return the index of the first incomplete frame (for positioning cursor after pre-load).
 export function firstIncompleteFrame(frames: FrameData[]): number {
   for (let i = 0; i < 10; i++) {

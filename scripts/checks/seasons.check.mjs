@@ -1,7 +1,7 @@
 // Season model + shared filter checks against the REAL src/seasons.ts and
 // src/sessionFilter.ts (Phase 26A.2). Runs on the 18 seed sessions — the real
 // backup never enters the repo. Use /backup-check for the real file.
-import { DEFAULT_SEASONS, getSeasons, resolveSeasonRanges, seasonForDate, currentSeason } from '../../src/seasons.ts';
+import { DEFAULT_SEASONS, getSeasons, resolveSeasonRanges, seasonForDate, currentSeason, newlyOutside } from '../../src/seasons.ts';
 import { filterSessions, ALL_TIME } from '../../src/sessionFilter.ts';
 import { SEED_SESSIONS } from '../../src/seeds.js';
 import { check, eq, done } from './lib.mjs';
@@ -47,5 +47,11 @@ eq(filterSessions(SEED_SESSIONS, ALL_TIME, seasons, 'all').length, SEED_SESSIONS
 const league = filterSessions(SEED_SESSIONS, ALL_TIME, seasons, 'league');
 check(league.every(s => s.type === 'league'), "type 'league' returns only league sessions");
 eq(filterSessions([], ALL_TIME, seasons, 'all'), [], 'empty input → empty output');
+
+// A7-3 / V4-1: deleting or moving the first season leaves its nights outside.
+const nights = [ranges[0].start, ranges[0].end, ranges[1].start];
+eq(newlyOutside(nights, seasons, seasons.filter((s) => s.id !== ranges[0].id)), 2, 'delete the first season: its nights are in no season');
+eq(newlyOutside(nights, seasons, seasons.filter((s) => s.id !== ranges[1].id)), 0, 'delete a later one: they join the season before');
+eq(newlyOutside(nights, seasons, seasons.map((s) => (s.id === ranges[0].id ? { ...s, start: ranges[0].end } : s))), 1, 'start the first season later: the earlier nights are out');
 
 done('seasons');

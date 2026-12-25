@@ -5,11 +5,11 @@
 import { Pressable, Text, View, StyleSheet } from 'react-native';
 import { NativeTabs } from 'expo-router/native-tabs';
 import { router } from 'expo-router';
-import * as Haptics from 'expo-haptics';
+import { haptic } from '@/src/haptics';
 import { requestLiveGame } from '@/src/v2/liveGame';
 import { color } from '@/src/v2/theme';
 
-export default function LiveGameButton({ gameNumber }: { gameNumber: number }) {
+export default function LiveGameButton({ gameNumber, enabled }: { gameNumber: number; enabled: boolean }) {
   // Rendered twice by iOS (regular + inline accessory); no local state here.
   const placement = NativeTabs.BottomAccessory.usePlacement();
   const inline = placement === 'inline';
@@ -17,7 +17,8 @@ export default function LiveGameButton({ gameNumber }: { gameNumber: number }) {
   return (
     <Pressable
       onPress={() => {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        if (!enabled) return; // S11: the game is already opening
+        haptic.tap();
         requestLiveGame();
         router.navigate('/(tabs)/log');
       }}

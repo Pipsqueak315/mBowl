@@ -50,9 +50,25 @@ const night = (week, scores, type = 'league') => ({
   eq(computeGoalPath(noWeeks, 190, 10).weeksBowled, 2, 'goal: no week numbers → session count');
 }
 
+{
+  // A5-2: pre-bowled weeks. Season starts Sat 2026-09-12, 30 weeks.
+  const start = '2026-09-12';
+  const sat = (week) => new Date(Date.UTC(2026, 8, 12 + (week - 1) * 7)).toISOString().slice(0, 10);
+  const at = (week, onWeek = week, type = 'league') => ({ ...night(week, [180, 180, 180], type), date: sat(onWeek) });
+  const bowled = (...list) => computeGoalPath(list, 190, 30, 3, false, start).weeksBowled;
+  const upTo = (n) => Array.from({ length: n }, (_, i) => at(i + 1));
+  eq(bowled(...upTo(5)), 5, 'goal: five normal weeks');
+  eq(bowled(...upTo(5), at(12, 5, 'makeup')), 6, 'goal: week 12 bowled in week 5 is one week, not seven');
+  eq(bowled(...upTo(5), at(12, 5), at(13, 5)), 7, 'goal: two pre-bowls are two weeks');
+  eq(bowled(...upTo(11), at(12, 5), at(13)), 13, 'goal: once the season reaches it, it counts once');
+  eq(bowled(...upTo(7), at(9), at(8, 9, 'makeup')), 9, 'goal: a makeup bowled late changes nothing');
+  eq(bowled(at(1), at(2), at(4)), 4, 'goal: an absent week still counts as gone by');
+  eq(computeGoalPath([...upTo(5), at(12, 5)], 190, 30).weeksBowled, 12, 'goal: no season start: the highest week, as before');
+}
+
 // --- Spare leak -----------------------------------------------------------
 const fr = (throws, standing) => ({ throws, note: null, throwNotes: {}, pinsStanding: standing ? [standing] : null });
-const game = frames => ({ ...night(1, [null]), games: [{ game: 1, score: null, ball: null, frames, notes: null }] });
+const game = frames => ({ ...night(1, [null]), games: [{ game: 1, score: 150, ball: null, frames, notes: null }] }); // scored: a blank score is out of every frame stat (A5-9)
 const filler = n => Array.from({ length: n }, () => fr(['8', '1'], pins(9, 10)));
 
 {

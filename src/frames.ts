@@ -7,6 +7,13 @@
 // in Doubles, which looks at consecutive balls).
 import type { ThrowEntry } from './types';
 
+/** A5-9: the one test for "this game's frames count in the stats". A framed game
+ *  whose score is blank used to drop out of the average, Strike % and Spare %
+ *  but stay in First ball, Doubles, Clean %, leaves, Spare leak and tilt. */
+export function hasFramedScore(g: { score?: number | null; frames?: readonly unknown[] | null } | null | undefined): boolean {
+  return g != null && g.score != null && Array.isArray(g.frames) && g.frames.length > 0;
+}
+
 export type FrameKind = 'strike' | 'spare' | 'open';
 type MaybeFrame = Pick<ThrowEntry, 'throws'> | null | undefined;
 

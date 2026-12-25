@@ -9,6 +9,7 @@ import {
   Platform,
   UIManager,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import EditableField from '@/components/v2/EditableField';
 import { animateNextLayout } from '@/src/v2/motion';
 import SegmentedControl from '@/components/v2/SegmentedControl';
@@ -163,6 +164,7 @@ const VIEWS = [
 ] as const satisfies readonly { key: SignalsView; label: string }[];
 
 export default function SignalsTab({ data, onUpdate, onSave }: SignalsTabProps) {
+  const bottomInset = useSafeAreaInsets().bottom; // A9-12
   const [view, setView] = useState<SignalsView>('Switch Guide');
   const [expandedGuide, setExpandedGuide] = useState<Set<number>>(new Set());
   const [expandedLane, setExpandedLane] = useState<Set<number>>(new Set());
@@ -216,7 +218,7 @@ export default function SignalsTab({ data, onUpdate, onSave }: SignalsTabProps) 
     return (
       <ScrollView
         style={s.scroll}
-        contentContainerStyle={s.content}
+        contentContainerStyle={[s.content, { paddingBottom: 40 + bottomInset }]}
         showsVerticalScrollIndicator={false}
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
@@ -229,12 +231,14 @@ export default function SignalsTab({ data, onUpdate, onSave }: SignalsTabProps) 
               <TouchableOpacity
                 style={s.cardHeader}
                 onPress={() => toggle(setExpandedGuide, i)}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: isOpen }}
                 activeOpacity={0.7}
               >
                 <View style={s.badgeOutline}>
                   <Text style={s.badgeOutlineText}>{i + 1}</Text>
                 </View>
-                <Text style={s.cardHeaderText} numberOfLines={isOpen ? 0 : 2}>
+                <Text style={s.cardHeaderText} numberOfLines={isOpen ? 1 : 2}>
                   {row.whatYoureSeeing}
                 </Text>
                 <Text
@@ -320,7 +324,7 @@ export default function SignalsTab({ data, onUpdate, onSave }: SignalsTabProps) 
     return (
       <ScrollView
         style={s.scroll}
-        contentContainerStyle={s.content}
+        contentContainerStyle={[s.content, { paddingBottom: 40 + bottomInset }]}
         showsVerticalScrollIndicator={false}
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
@@ -333,9 +337,11 @@ export default function SignalsTab({ data, onUpdate, onSave }: SignalsTabProps) 
               <TouchableOpacity
                 style={s.cardHeader}
                 onPress={() => toggle(setExpandedLane, i)}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: isOpen }}
                 activeOpacity={0.7}
               >
-                <Text style={s.cardHeaderText} numberOfLines={isOpen ? 0 : 2}>
+                <Text style={s.cardHeaderText} numberOfLines={isOpen ? 1 : 2}>
                   {read.whatYoureSeeing}
                 </Text>
                 <Text style={[s.chevron, isOpen && s.chevronOpen]}>›</Text>
@@ -434,6 +440,10 @@ const s = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 4,
     paddingBottom: 12,
+    // A9-9: as wide as the cards under it on the open screen
+    width: '100%',
+    maxWidth: 632,
+    alignSelf: 'center',
   },
   // Scroll
   scroll: {
@@ -447,16 +457,6 @@ const s = StyleSheet.create({
     width: '100%',
     maxWidth: 632,
     alignSelf: 'center',
-  },
-
-  // Section label
-  sectionLabel: {
-    fontSize: 11,
-    fontWeight: '500',
-    color: '#8E8E93',
-    letterSpacing: 0.8,
-    marginBottom: 8,
-    marginLeft: 4,
   },
 
   // Card
@@ -477,7 +477,7 @@ const s = StyleSheet.create({
   },
   cardHeaderText: {
     flex: 1,
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '500',
     color: '#FFFFFF',
     lineHeight: 20,
@@ -538,20 +538,17 @@ const s = StyleSheet.create({
     color: '#8E8E93',
     marginBottom: 4,
   },
+  // P31: readable at arm's length on the lanes
   fieldInput: {
-    fontSize: 14,
+    fontSize: 16,
     color: '#FFFFFF',
     padding: 0,
-    minHeight: 20,
-    lineHeight: 20,
+    minHeight: 22,
+    lineHeight: 22,
   },
 
   // Bottom spacer
   bottomSpacer: {
     height: 40,
   },
-
-  // Strength dots
-  dotRow: { flexDirection: 'row', gap: 3, alignItems: 'center', flexShrink: 0 },
-  dot: { width: 7, height: 7, borderRadius: 3.5 },
 });

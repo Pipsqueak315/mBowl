@@ -2,7 +2,7 @@
 // iOS action sheet listing every season (newest first) plus All-Time. Selection
 // stays non-persistent, exactly like the pills it replaces — the caller owns it.
 import { ActionSheetIOS, Pressable, Text, StyleSheet } from 'react-native';
-import * as Haptics from 'expo-haptics';
+import { haptic } from '@/src/haptics';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { color, type } from '@/src/v2/theme';
 
@@ -21,7 +21,7 @@ export default function SeasonMenu({
   const current = options.find(o => o.key === value)?.label ?? 'Season';
 
   function open() {
-    Haptics.selectionAsync();
+    haptic.select();
     const labels = options.map(o => (o.key === value ? `✓ ${o.label}` : o.label));
     ActionSheetIOS.showActionSheetWithOptions(
       {
@@ -42,12 +42,11 @@ export default function SeasonMenu({
   return (
     <Pressable
       onPress={open}
-      style={styles.button}
+      style={({ pressed }) => [styles.button, pressed && styles.pressed]}
       accessibilityRole="button"
       accessibilityLabel={`Season: ${current}`}
       accessibilityHint="Opens the list of seasons"
-      // v2.1 P5: 44pt tap area through slop, so the header stays the same height
-      hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
+      hitSlop={{ left: 8, right: 8 }}
     >
       <Text style={styles.label} numberOfLines={1}>{current}</Text>
       <IconSymbol name="chevron.down" size={13} color={color.teal} />
@@ -56,6 +55,7 @@ export default function SeasonMenu({
 }
 
 const styles = StyleSheet.create({
-  button: { flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start', minHeight: 20 },
+  button: { flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start', minHeight: 44 }, // S17: slop was cut off by the scroll view
+  pressed: { opacity: 0.6 },
   label: { ...type.action, fontSize: 15 },
 });

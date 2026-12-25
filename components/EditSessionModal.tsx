@@ -1,4 +1,3 @@
-import { animateNextLayout } from '@/src/v2/motion';
 import { useState, useEffect, useRef } from 'react';
 import {
   View,
@@ -12,7 +11,9 @@ import {
   Keyboard,
   Alert,
 } from 'react-native';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import DateRow from '@/components/v2/DateRow';
+import EditableField from '@/components/v2/EditableField';
+import { framedScore } from '@/src/scoring';
 import { haptic } from '@/src/haptics';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { readBalls } from '@/src/storage';
@@ -28,7 +29,7 @@ import {
   type MadeCut,
   type SessionType,
 } from '@/src/sessionForm';
-import { formatDayDate, parseISODate, toISODate } from '@/src/dates';
+import { parseISODate, toISODate } from '@/src/dates';
 import StrengthDots from '@/components/v2/StrengthDots';
 import { gameExtrasFromForm, gameExtrasToForm, gameExtrasInvalid, isCondition, DEFAULT_HOUSE, drillShots, normalizeDrill } from '@/src/extras';
 
@@ -80,7 +81,6 @@ export default function EditSessionModal({
 }) {
   const [sessionType, setSessionType] = useState<SessionType>('league');
   const [dateStr, setDateStr] = useState('');
-  const [showDatePicker, setShowDatePicker] = useState(false);
   const [week, setWeek] = useState('');
   const [opponent, setOpponent] = useState('');
   const [tournamentName, setTournamentName] = useState('');
@@ -97,7 +97,8 @@ export default function EditSessionModal({
   const [house, setHouse] = useState('');
   const [condition, setCondition] = useState<LaneCondition | null>(null);
   const [availableBalls, setAvailableBalls] = useState<Ball[]>([]);
-  const isDirty = useRef(false);
+  // State, not a ref (P28): it decides whether the sheet may be dragged away.
+  const [dirty, setDirty] = useState(false);
   const savedScoresRef = useRef<string[]>([]);
   // Mirrored so the populate effect can read the latest value without taking it
   // as a dependency — re-running that effect would wipe the edits it guards.
@@ -110,10 +111,9 @@ export default function EditSessionModal({
     let active = true;
     // Normally a fresh open starts clean, but a session handed back from the
     // frame editor already carries unsaved edits — stay dirty so Cancel warns.
-    isDirty.current = initiallyDirtyRef.current;
+    setDirty(initiallyDirtyRef.current);
     setSessionType(session.type);
     setDateStr(session.date);
-    setShowDatePicker(false);
     setWeek(session.week != null ? String(session.week) : '');
     setOpponent(session.opponent ?? '');
     setTournamentName(session.name ?? '');
@@ -142,12 +142,10 @@ export default function EditSessionModal({
     return () => { active = false; };
   }, [session, visible]);
 
-  const markDirty = () => {
-    isDirty.current = true;
-  };
+  const markDirty = () => setDirty(true);
 
   function handleCancel() {
-    if (isDirty.current) {
+    if (dirty) {
       Alert.alert('Discard changes?', 'Your edits to this session will be lost.', [
         { text: 'Keep editing', style: 'cancel' },
         { text: 'Discard', style: 'destructive', onPress: onClose },
@@ -159,7 +157,7 @@ export default function EditSessionModal({
 
   // Snapshot the live form state as a Session. Used by Save, and by Edit Frames
   // so in-progress field edits survive the round trip to the frame editor.
-  function buildSession(): EditableSession | null {
+  function buildSession(formGames: EditGame[] = games): EditableSession | null {
     if (!session) return null;
     return {
       // Phase 31B: start from the saved session so any field this sheet does
@@ -181,7 +179,7 @@ export default function EditSessionModal({
       pattern: sessionType === 'tournament' ? tournamentPattern.trim() || null : null,
       madeCut: sessionType === 'tournament' ? madeCut : null,
       placement: sessionType === 'tournament' ? placement.trim() || null : null,
-      games: games.map((g, i) => {
+      games: formGames.map((g, i) => {
         const saved: Partial<GameEntry> = { ...(session.games[i] ?? {}) };
         for (const k of EXTRA_KEYS) delete saved[k];
         return {
@@ -225,7 +223,13 @@ export default function EditSessionModal({
     const g = games[i];
     const saved = savedScoresRef.current[i] ?? '';
     if (!g || !g.frames || g.frames.length === 0) return;
-    if (g.score === '' || g.score === saved) return;
+    if (g.score === '') {
+      // S12: cleared by accident. A framed game never saves without a score.
+      const back = saved || String(framedScore(g.frames) ?? '');
+      if (back) setGames(prev => prev.map((gm, idx) => (idx === i ? { ...gm, score: back } : gm)));
+      return;
+    }
+    if (g.score === saved) return;
     Alert.alert(
       'Override saved score?',
       `This game has frame data and was saved as ${saved || 'no score'}. Save ${g.score} instead? The frames stay as they are.`,
@@ -253,7 +257,12 @@ export default function EditSessionModal({
     // v2.1 (review pass 2, pre-existing): with the score field focused, let
     // "Override saved score?" be answered before saving.
     if (holdForScoreOverride()) return;
-    const hasScore = games.some(g => g.score !== '');
+    // S12: Save tapped with a framed game's score just cleared.
+    const filled = games.map((g, i) => {
+      if (g.score !== '' || !g.frames || g.frames.length === 0) return g;
+      return { ...g, score: savedScoresRef.current[i] || String(framedScore(g.frames) ?? '') };
+    });
+    const hasScore = filled.some(g => g.score !== '');
     if (!hasScore && !(sessionType === 'practice' && drillShots(normalizeDrill(session.drill)) > 0)) {
       Alert.alert('No scores entered', 'Enter at least one score before saving.');
       return;
@@ -266,7 +275,7 @@ export default function EditSessionModal({
       );
       return;
     }
-    const updated = buildSession();
+    const updated = buildSession(filled);
     if (!updated) return;
 
     // v2.1 P7: the success haptic fires in History once the save landed.
@@ -285,6 +294,9 @@ export default function EditSessionModal({
       animationType="slide"
       supportedOrientations={['portrait', 'landscape']}
       presentationStyle="pageSheet"
+      // P28: follows the finger. With unsaved edits it springs back instead, and
+      // the drag asks "Discard changes?" (iOS calls onRequestClose for it).
+      allowSwipeDismissal={!dirty}
       onRequestClose={handleCancel}
     >
       <SafeAreaView style={styles.container}>
@@ -292,14 +304,16 @@ export default function EditSessionModal({
         <View style={styles.header}>
           <TouchableOpacity activeOpacity={0.6}
             onPress={handleCancel}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            style={styles.headerTap}
+            accessibilityRole="button"
           >
             <Text style={styles.cancelBtn}>Cancel</Text>
           </TouchableOpacity>
-          <Text style={styles.title}>Edit Session</Text>
+          <Text style={styles.title}>Edit session</Text>
           <TouchableOpacity activeOpacity={0.6}
             onPress={handleSave}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            style={styles.headerTap}
+            accessibilityRole="button"
           >
             <Text style={styles.saveBtn}>Save</Text>
           </TouchableOpacity>
@@ -330,83 +344,58 @@ export default function EditSessionModal({
             </View>
 
             {/* Date */}
-            <View style={styles.card}>
-              <TouchableOpacity activeOpacity={0.6}
-                style={styles.fieldRow}
-                onPress={() => {
-                  Keyboard.dismiss(); // v2.1 P1
-                  animateNextLayout();
-                  setShowDatePicker(v => !v);
-                }}
-              >
-                <Text style={styles.fieldLabel}>Date</Text>
-                <Text style={styles.fieldValueTeal}>{formatDayDate(parseISODate(dateStr))}</Text>
-              </TouchableOpacity>
-              {showDatePicker && (
-                <>
-                  <TouchableOpacity activeOpacity={0.6}
-                    onPress={() => setShowDatePicker(false)}
-                    style={styles.pickerDoneRow}
-                  >
-                    <Text style={styles.pickerDoneText}>Done</Text>
-                  </TouchableOpacity>
-                  <DateTimePicker
-                    value={parseISODate(dateStr)}
-                    mode="date"
-                    display="spinner"
-                    onChange={(_e, d) => {
-                      if (d) {
-                        setDateStr(toISODate(d));
-                        markDirty();
-                      }
-                    }}
-                    textColor="#FFFFFF"
-                    style={styles.datePicker}
-                  />
-                </>
-              )}
-            </View>
+            <DateRow
+              label="Date"
+              value={parseISODate(dateStr)}
+              onPick={(d) => {
+                setDateStr(toISODate(d));
+                markDirty();
+              }}
+              showWeekday
+              style={styles.card}
+              labelStyle={styles.fieldLabel}
+            />
 
             {/* Week */}
             {showWeek && (
               <View style={styles.card}>
-                <View style={styles.fieldRow}>
-                  <Text style={styles.fieldLabel}>Week</Text>
-                  <TextInput
-                    style={styles.weekInput}
-                    value={week}
-                    onChangeText={v => {
-                      setWeek(v);
-                      markDirty();
-                    }}
-                    keyboardType="number-pad"
-                    placeholder="—"
-                    placeholderTextColor="#48484A"
-                    returnKeyType="done"
-                    selectTextOnFocus
-                  />
-                </View>
+                <EditableField
+                  row
+                  label="Week"
+                  labelStyle={styles.fieldLabel}
+                  inputStyle={styles.rowInput}
+                  value={week}
+                  onChangeText={(v: string) => {
+                    setWeek(v);
+                    markDirty();
+                  }}
+                  keyboardType="number-pad"
+                  placeholder="—"
+                  placeholderTextColor="#48484A"
+                  returnKeyType="done"
+                  selectTextOnFocus
+                />
               </View>
             )}
 
             {/* Opponent */}
             {showOpponent && (
               <View style={styles.card}>
-                <View style={styles.fieldRow}>
-                  <Text style={styles.fieldLabel}>Opponent</Text>
-                  <TextInput
-                    style={styles.inlineInput}
-                    value={opponent}
-                    onChangeText={v => {
-                      setOpponent(v);
-                      markDirty();
-                    }}
-                    placeholder="Optional"
-                    placeholderTextColor="#48484A"
-                    returnKeyType="done"
-                    autoCorrect={false}
-                  />
-                </View>
+                <EditableField
+                  row
+                  label="Opponent"
+                  labelStyle={styles.fieldLabel}
+                  inputStyle={styles.rowInput}
+                  value={opponent}
+                  onChangeText={(v: string) => {
+                    setOpponent(v);
+                    markDirty();
+                  }}
+                  placeholder="Optional"
+                  placeholderTextColor="#48484A"
+                  returnKeyType="done"
+                  autoCorrect={false}
+                />
               </View>
             )}
 
@@ -414,100 +403,99 @@ export default function EditSessionModal({
             {showTournament && (
               <>
                 <View style={styles.card}>
-                  <View style={styles.fieldRow}>
-                    <Text style={styles.fieldLabel}>Name</Text>
-                    <TextInput
-                      style={styles.inlineInput}
-                      value={tournamentName}
-                      onChangeText={v => {
-                        setTournamentName(v);
+                  <EditableField
+                    row
+                    label="Name"
+                    labelStyle={styles.fieldLabel}
+                    inputStyle={styles.rowInput}
+                    value={tournamentName}
+                    onChangeText={(v: string) => {
+                      setTournamentName(v);
+                      markDirty();
+                    }}
+                    placeholder="Tournament name"
+                    placeholderTextColor="#48484A"
+                    returnKeyType="done"
+                    autoCorrect={false}
+                  />
+                </View>
+                <View style={styles.card}>
+                  <EditableField
+                    row
+                    label="Format"
+                    labelStyle={styles.fieldLabel}
+                    inputStyle={styles.rowInput}
+                    value={tournamentFormat}
+                    onChangeText={(v: string) => {
+                      setTournamentFormat(v);
+                      markDirty();
+                    }}
+                    placeholder="e.g. Match Play"
+                    placeholderTextColor="#48484A"
+                    returnKeyType="done"
+                    autoCorrect={false}
+                  />
+                </View>
+                <View style={styles.card}>
+                  <EditableField
+                    row
+                    label="Pattern"
+                    labelStyle={styles.fieldLabel}
+                    inputStyle={styles.rowInput}
+                    value={tournamentPattern}
+                    onChangeText={(v: string) => {
+                      setTournamentPattern(v);
+                      markDirty();
+                    }}
+                    placeholder="e.g. Chameleon 39'"
+                    placeholderTextColor="#48484A"
+                    returnKeyType="done"
+                    autoCorrect={false}
+                  />
+                </View>
+                <View style={[styles.card, styles.segmentRow]}>
+                  <Text style={styles.fieldLabel}>Made cut</Text>
+                  <View style={styles.madeCutBar}>
+                    <SegmentedControl
+                      segments={MADE_CUT_SEGMENTS}
+                      value={madeCut}
+                      onChange={(k) => {
+                        setMadeCut(k);
                         markDirty();
                       }}
-                      placeholder="Tournament name"
-                      placeholderTextColor="#48484A"
-                      returnKeyType="done"
-                      autoCorrect={false}
+                      accessibilityLabel="Made cut"
                     />
                   </View>
                 </View>
                 <View style={styles.card}>
-                  <View style={styles.fieldRow}>
-                    <Text style={styles.fieldLabel}>Format</Text>
-                    <TextInput
-                      style={styles.inlineInput}
-                      value={tournamentFormat}
-                      onChangeText={v => {
-                        setTournamentFormat(v);
-                        markDirty();
-                      }}
-                      placeholder="e.g. Match Play"
-                      placeholderTextColor="#48484A"
-                      returnKeyType="done"
-                      autoCorrect={false}
-                    />
-                  </View>
-                </View>
-                <View style={styles.card}>
-                  <View style={styles.fieldRow}>
-                    <Text style={styles.fieldLabel}>Pattern</Text>
-                    <TextInput
-                      style={styles.inlineInput}
-                      value={tournamentPattern}
-                      onChangeText={v => {
-                        setTournamentPattern(v);
-                        markDirty();
-                      }}
-                      placeholder="e.g. Chameleon 39'"
-                      placeholderTextColor="#48484A"
-                      returnKeyType="done"
-                      autoCorrect={false}
-                    />
-                  </View>
-                </View>
-                <View style={styles.card}>
-                  <View style={styles.fieldRow}>
-                    <Text style={styles.fieldLabel}>Made cut</Text>
-                    <View style={styles.madeCutBar}>
-                      <SegmentedControl
-                        segments={MADE_CUT_SEGMENTS}
-                        value={madeCut}
-                        onChange={(k) => {
-                          setMadeCut(k);
-                          markDirty();
-                        }}
-                        accessibilityLabel="Made cut"
-                      />
-                    </View>
-                  </View>
-                </View>
-                <View style={styles.card}>
-                  <View style={styles.fieldRow}>
-                    <Text style={styles.fieldLabel}>Placement</Text>
-                    <TextInput
-                      style={styles.inlineInput}
-                      value={placement}
-                      onChangeText={v => {
-                        setPlacement(v);
-                        markDirty();
-                      }}
-                      placeholder="e.g. 3rd"
-                      placeholderTextColor="#48484A"
-                      returnKeyType="done"
-                      autoCorrect={false}
-                    />
-                  </View>
+                  <EditableField
+                    row
+                    label="Placement"
+                    labelStyle={styles.fieldLabel}
+                    inputStyle={styles.rowInput}
+                    value={placement}
+                    onChangeText={(v: string) => {
+                      setPlacement(v);
+                      markDirty();
+                    }}
+                    placeholder="e.g. 3rd"
+                    placeholderTextColor="#48484A"
+                    returnKeyType="done"
+                    autoCorrect={false}
+                  />
                 </View>
               </>
             )}
 
             {/* Phase 31B: house + lanes */}
             <View style={styles.card}>
-              <View style={styles.fieldRow}>
-                <Text style={styles.fieldLabel}>House</Text>
-                <TextInput
-                  style={styles.inlineInput}
+                <EditableField
+                  row
+                  label="House"
+                  labelStyle={styles.fieldLabel}
+                  inputStyle={styles.rowInput}
                   value={house}
-                  onChangeText={v => {
+                  onChangeText={(v: string) => {
                     setHouse(v);
                     markDirty();
                   }}
@@ -516,7 +504,6 @@ export default function EditSessionModal({
                   returnKeyType="done"
                   autoCorrect={false}
                 />
-              </View>
               <View style={styles.laneRow}>
                 <Text style={styles.fieldLabel}>Lanes</Text>
                 <SegmentedControl
@@ -537,27 +524,29 @@ export default function EditSessionModal({
                 <Text style={styles.gameLabel}>Game {g.game}</Text>
 
                 {/* Score */}
-                <View style={styles.scoreRow}>
-                  <Text style={styles.fieldLabel}>Score</Text>
-                  <TextInput
-                    style={styles.scoreInput}
-                    value={g.score}
-                    onChangeText={v => {
-                      const val = cleanScore(v);
-                      setGames(prev =>
-                        prev.map((gm, idx) => (idx === i ? { ...gm, score: val } : gm))
-                      );
-                      markDirty();
-                    }}
-                    onEndEditing={() => confirmScoreOverride(i)}
-                    keyboardType="number-pad"
-                    placeholder="—"
-                    placeholderTextColor="#48484A"
-                    maxLength={3}
-                    returnKeyType="done"
-                    selectTextOnFocus
-                  />
-                </View>
+                <EditableField
+                  row
+                  label="Score"
+                  accessibilityLabel={`Game ${g.game} score`}
+                  blockStyle={styles.scoreRow}
+                  labelStyle={styles.fieldLabel}
+                  inputStyle={styles.scoreInput}
+                  value={g.score}
+                  onChangeText={(v: string) => {
+                    const val = cleanScore(v);
+                    setGames(prev =>
+                      prev.map((gm, idx) => (idx === i ? { ...gm, score: val } : gm))
+                    );
+                    markDirty();
+                  }}
+                  onEndEditing={() => confirmScoreOverride(i)}
+                  keyboardType="number-pad"
+                  placeholder="—"
+                  placeholderTextColor="#48484A"
+                  maxLength={3}
+                  returnKeyType="done"
+                  selectTextOnFocus
+                />
 
                 {/* Ball */}
                 <TouchableOpacity activeOpacity={0.6}
@@ -603,7 +592,7 @@ export default function EditSessionModal({
                       if (holdForScoreOverride()) return;
                       Keyboard.dismiss();
                       const live = buildSession();
-                      if (live) onEditFrames(i, live, isDirty.current);
+                      if (live) onEditFrames(i, live, dirty);
                     }}
                   >
                     <Text style={styles.editFramesText}>
@@ -654,16 +643,18 @@ export default function EditSessionModal({
           animationType="slide"
           supportedOrientations={['portrait', 'landscape']}
           presentationStyle="pageSheet"
+          allowSwipeDismissal
           onRequestClose={() => setBallPickerOpen(false)}
         >
           <SafeAreaView style={styles.ballPickerContainer}>
             <View style={styles.ballPickerHeader}>
-              <Text style={styles.ballPickerTitle}>Select Ball</Text>
+              <Text style={styles.ballPickerTitle}>Select ball</Text>
               <TouchableOpacity activeOpacity={0.6}
                 onPress={() => setBallPickerOpen(false)}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                style={styles.headerTap}
+                accessibilityRole="button"
               >
-                <Text style={styles.saveBtn}>Done</Text>
+                <Text style={styles.saveBtn}>Cancel</Text>
               </TouchableOpacity>
             </View>
             <ScrollView contentContainerStyle={styles.ballPickerContent}>
@@ -736,7 +727,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingVertical: 3,
     borderBottomWidth: 0.5,
     borderBottomColor: '#38383A',
     backgroundColor: '#000000',
@@ -744,6 +735,8 @@ const styles = StyleSheet.create({
   title: { fontSize: 17, fontWeight: '600', color: '#FFFFFF' },
   cancelBtn: { fontSize: 17, fontWeight: '500', color: '#8E8E93' },
   saveBtn: { fontSize: 17, fontWeight: '600', color: '#00CEC9' },
+
+  headerTap: { minHeight: 44, minWidth: 44, justifyContent: 'center' }, // S17
 
   // Scroll content
   content: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 40 },
@@ -759,37 +752,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     marginBottom: 12,
   },
-  fieldRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 14,
-  },
   fieldLabel: { fontSize: 15, color: '#FFFFFF', fontWeight: '500' },
   fieldValueTeal: { fontSize: 15, color: '#00CEC9' },
-  fieldValueDim: { fontSize: 15, color: '#48484A' },
+  fieldValueDim: { fontSize: 15, color: '#8E8E93' },
+  // S16: the input side of an EditableField row
+  rowInput: { fontSize: 15, color: '#00CEC9' },
+  segmentRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 48 },
 
   // Date picker
-  pickerDoneRow: { alignItems: 'flex-end', paddingTop: 4, paddingRight: 2 },
-  pickerDoneText: { fontSize: 15, color: '#00CEC9', fontWeight: '600' },
-  datePicker: { marginBottom: 4 },
 
   // Inputs
-  weekInput: {
-    fontSize: 15,
-    color: '#00CEC9',
-    textAlign: 'right',
-    minWidth: 60,
-    padding: 0,
-  },
-  inlineInput: {
-    fontSize: 15,
-    color: '#00CEC9',
-    textAlign: 'right',
-    flex: 1,
-    marginLeft: 16,
-    padding: 0,
-  },
 
   // Game card
   gameCard: {
@@ -808,10 +780,6 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   scoreRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 10,
     borderBottomWidth: 0.5,
     borderBottomColor: '#38383A',
   },
@@ -820,15 +788,12 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: '300',
     color: '#00CEC9',
-    textAlign: 'right',
-    minWidth: 60,
-    padding: 0,
   },
   ballRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 10,
+    minHeight: 46,
     borderBottomWidth: 0.5,
     borderBottomColor: '#38383A',
   },
@@ -839,7 +804,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#2C2C2E',
     borderRadius: 10,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    minHeight: 44,
     marginBottom: 8,
   },
   editFramesText: { fontSize: 15, color: '#FFFFFF' },
@@ -868,7 +833,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingVertical: 3,
     borderBottomWidth: 0.5,
     borderBottomColor: '#38383A',
   },
@@ -885,7 +850,7 @@ const styles = StyleSheet.create({
   ballPickerRowSelected: { backgroundColor: '#1C1C1E' },
   ballPickerName: { flex: 1, fontSize: 16, color: '#FFFFFF', fontWeight: '500' },
   noBallsText: {
-    color: '#48484A',
+    color: '#8E8E93',
     fontSize: 15,
     textAlign: 'center',
     marginTop: 40,

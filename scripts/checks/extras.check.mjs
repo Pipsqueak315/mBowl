@@ -3,7 +3,7 @@ import { framesParam } from '../../src/framesParam.ts';
 import {
   parseSpeed, parseBoard, parseSwitchFrame, gameExtrasFromForm, gameExtrasToForm,
   normalizeDrill, drillTotals, drillShots, gamesSince, startHere, computeMissStats,
-  computeSeasonRecap, sessionsToCsv, gameExtrasInvalid, lastHouse, computeConditionStats, computeSpeedStats,
+  computeSeasonRecap, sessionsToCsv, gameExtrasInvalid, lastHouse, computeHouseStats, computeConditionStats, computeSpeedStats,
 } from '../../src/extras.ts';
 import { check, eq, done } from './lib.mjs';
 
@@ -69,6 +69,19 @@ const sess = (date, games, extra = {}) => ({ id: date, type: 'league', date, wee
   eq(startHere(withLine, 'Hyroad'), null, 'no line for that ball');
   eq(lastHouse([sess('2026-10-01', [], { house: 'Sea Bowl' }), sess('2026-09-01', [], { house: 'Old' })]), 'Sea Bowl', 'last house');
   eq(lastHouse([]), "Earl Anthony's", 'default house');
+  // A4-2 / A3-5
+  const away = sess('2026-11-08', [], { house: 'Sea Bowl', type: 'tournament' });
+  eq(lastHouse([away, sess('2026-11-07', [], { house: 'Home Lanes', type: 'league' })]), 'Home Lanes', 'an away tournament does not become the default house');
+  eq(lastHouse([away]), 'Sea Bowl', 'only a tournament so far: that house');
+  eq(lastHouse([sess('2026-11-08', [], { house: 5 })]), "Earl Anthony's", 'a house that is not text is ignored');
+  const typed = ['Earl Anthony\u2019s', "earl anthony's", " Earl  Anthony's ", null, 'Cloverleaf', 'cloverleaf']
+    .map((house, i) => sess(`2026-11-0${i + 1}`, [g('A', 150)], { house }));
+  eq(computeHouseStats(typed).map((h) => [h.house, h.games]), [["Earl Anthony's", 4], ['Cloverleaf', 2]], 'one house, however it was typed');
+  const csvHouses = sessionsToCsv(typed).trim().split('\n').slice(1).map((l) => l.split(',')[5]);
+  eq([...new Set(csvHouses)], ["Earl Anthony's", 'Cloverleaf'], 'the CSV uses the same names');
+  // A4-4
+  const notes = sessionsToCsv([sess('2026-11-01', [g('A', 150, { notes: '- too fast early' })], { notes: '=1+1' })]);
+  check(notes.includes(",'- too fast early,'=1+1"), 'notes that start with - or = are plain text in Excel', notes);
 }
 
 // --- miss tags ------------------------------------------------------------------

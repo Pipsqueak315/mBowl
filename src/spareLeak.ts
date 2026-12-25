@@ -1,4 +1,4 @@
-import { firstBallPins } from './frames';
+import { firstBallPins, hasFramedScore } from './frames';
 import { isSplit } from './leaveUtils';
 import type { Session, ThrowEntry } from './types';
 
@@ -72,17 +72,13 @@ function validPins(f: ThrowEntry | null | undefined): boolean[] | null {
   return Array.isArray(p) && p.length === 10 ? p : null;
 }
 
-function hasFrames(frames: unknown): frames is ThrowEntry[] {
-  return Array.isArray(frames) && frames.length > 0;
-}
-
 export function computeSpareLeak(sessions: Session[]): SpareLeak {
   // Pass 1: first-ball average (the 10th-frame fill estimate).
   let fbTotal = 0;
   let fbCount = 0;
   for (const s of sessions ?? []) {
     for (const g of s?.games ?? []) {
-      if (!g || !hasFrames(g.frames)) continue;
+      if (!hasFramedScore(g) || !g.frames) continue;
       for (const f of g.frames) {
         const p = firstBallPins(f?.throws?.[0]);
         if (p != null) {
@@ -104,7 +100,7 @@ export function computeSpareLeak(sessions: Session[]): SpareLeak {
 
   for (const s of sessions ?? []) {
     for (const g of s?.games ?? []) {
-      if (!g || !hasFrames(g.frames)) continue;
+      if (!hasFramedScore(g) || !g.frames) continue;
       const frames = g.frames;
       gamesWithFrames++;
       if (frames.some(f => validPins(f) != null)) gamesWithPins++;

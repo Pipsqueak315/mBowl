@@ -17,6 +17,7 @@ import type { ReactNode } from 'react';
 import { View, StyleSheet, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PageContext, PageVisibleContext } from '@/src/v2/page';
+import PageBoundary from '@/components/v2/PageBoundary';
 import { color } from '@/src/v2/theme';
 
 /** Gap left free at the fold (spec: x 455-495 on the open landscape screen). */
@@ -58,7 +59,9 @@ export default function SplitPages({
       ]}
     >
       <View style={styles.pane}>
-        <PageContext.Provider value={frame}>{primary}</PageContext.Provider>
+        <PageContext.Provider value={frame}>
+          <PageBoundary>{primary}</PageBoundary>
+        </PageContext.Provider>
       </View>
       {/* The secondary page stays mounted and is only hidden when folded, so
           an edit in progress there (History -> Edit -> Edit Frames) is never
@@ -66,7 +69,9 @@ export default function SplitPages({
           KEYS.FRAME_RESULT for the Log tab to pick up (reviewer, Nov 10). */}
       <View style={[styles.pane, !split && styles.hidden]}>
         <PageVisibleContext.Provider value={split}>
-          <PageContext.Provider value={frame}>{secondary}</PageContext.Provider>
+          <PageContext.Provider value={frame}>
+            <PageBoundary>{secondary}</PageBoundary>
+          </PageContext.Provider>
         </PageVisibleContext.Provider>
       </View>
     </View>

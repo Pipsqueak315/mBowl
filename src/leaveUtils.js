@@ -9,6 +9,8 @@
  * Frames entered via chip bar only have no pinsStanding → skipped.
  */
 
+import { hasFramedScore } from './frames';
+
 // Named leave combinations — key = sorted pin numbers joined with '-'
 const NAMED_LEAVES = {
   '4-6-7-10': 'Big 4',
@@ -74,9 +76,10 @@ const PIN_ADJACENCY = {
 /**
  * Count connected components among a set of standing pins, using PIN_ADJACENCY.
  * @param {number[]} standingPins - 1-based pin numbers still standing
+ * @param {Record<number, number[]>} [adjacency]
  * @returns {number}
  */
-function countStandingComponents(standingPins) {
+function countStandingComponents(standingPins, adjacency = PIN_ADJACENCY) {
   const standing = new Set(standingPins);
   const visited = new Set();
   let components = 0;
@@ -87,7 +90,7 @@ function countStandingComponents(standingPins) {
     visited.add(pin);
     while (stack.length > 0) {
       const p = stack.pop();
-      for (const neighbour of PIN_ADJACENCY[p] ?? []) {
+      for (const neighbour of adjacency[p] ?? []) {
         if (standing.has(neighbour) && !visited.has(neighbour)) {
           visited.add(neighbour);
           stack.push(neighbour);
@@ -125,12 +128,30 @@ export function isSplit(pinsStanding) {
   return countStandingComponents(standingPins) > 1;
 }
 
+// The 5 sits straight behind the headpin, a sleeper like 2-8. isSplit never
+// needs to know (a standing headpin is never a split); isWashout does.
+const WASHOUT_ADJACENCY = { ...PIN_ADJACENCY, 1: [2, 3, 5], 5: [...PIN_ADJACENCY[5], 1] };
+
+/**
+ * Is this leave a washout? The headpin is up, with a gap to at least one other
+ * pin (1-2-10, 1-2-4-10, 1-3-7). A label only: washouts still count as makeable,
+ * like every non-split leave (A5-1; changing that is Marcus's call).
+ *
+ * @param {boolean[] | null | undefined} pinsStanding - as for isSplit
+ * @returns {boolean}
+ */
+export function isWashout(pinsStanding) {
+  if (!Array.isArray(pinsStanding) || pinsStanding.length !== 10 || !pinsStanding[0]) return false;
+  const standing = pinsStanding.map((up, i) => (up ? i + 1 : 0)).filter(Boolean);
+  return standing.length >= 2 && countStandingComponents(standing, WASHOUT_ADJACENCY) > 1;
+}
+
 /**
  * Compute leave statistics from a sessions array.
  *
  * @param {import('./types').Session[]} sessions - array of session objects
  * @returns {{
- *   leaves: Array<{pins: number[], name: string, count: number, converted: number, conversionPct: number, isSplit: boolean}>,
+ *   leaves: Array<{pins: number[], name: string, count: number, converted: number, conversionPct: number, isSplit: boolean, isWashout: boolean}>,
  *   hasPinData: boolean,
  *   makeableSparePct: number | null,
  *   makeableCount: number
@@ -142,14 +163,14 @@ export function isSplit(pinsStanding) {
  *   makeableCount: the makeable-leave total behind the %
  */
 export function computeLeaveStats(sessions) {
-  /** @type {Record<string, { pins: number[], count: number, converted: number, isSplit: boolean }>} */
+  /** @type {Record<string, { pins: number[], count: number, converted: number, isSplit: boolean, isWashout: boolean }>} */
   const leaveMap = {};
   let hasPinData = false;
 
   for (const session of (Array.isArray(sessions) ? sessions : [])) {
     if (!session) continue;
     for (const game of (session.games ?? [])) {
-      if (!game || !Array.isArray(game.frames)) continue;
+      if (!hasFramedScore(game)) continue; // A5-9: same games as the other stats
 
       for (const frame of game.frames) {
         if (!frame || !Array.isArray(frame.throws) || frame.throws.length === 0) continue;
@@ -183,6 +204,7 @@ export function computeLeaveStats(sessions) {
             converted: 0,
             // Split status is a pure function of the leave shape → compute once per key.
             isSplit: isSplit(pinsAfterFirst),
+            isWashout: isWashout(pinsAfterFirst),
           };
         }
         leaveMap[key].count += 1;
@@ -193,13 +215,14 @@ export function computeLeaveStats(sessions) {
 
   // All leaves sorted by frequency — callers slice as needed
   const leaves = Object.values(leaveMap)
-    .map(({ pins, count, converted, isSplit: split }) => ({
+    .map(({ pins, count, converted, isSplit: split, isWashout: washout }) => ({
       pins,
       name: getLeaveName(pins),
       count,
       converted,
       conversionPct: count > 0 ? (converted / count) * 100 : 0,
       isSplit: split,
+      isWashout: washout,
     }))
     .sort((a, b) => b.count - a.count);
 

@@ -4,18 +4,20 @@ import {
   View,
   Keyboard,
   Text,
-  Modal,
   StyleSheet,
   ScrollView,
   TextInput,
   ActivityIndicator,
   Alert,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useIsFocused } from 'expo-router';
 import { useSideInsets } from '@/src/v2/page';
 import { useNavigation, useFocusEffect } from 'expo-router/react-navigation';
 
 import HeaderIconButton from '@/components/v2/HeaderIconButton';
-import SettingsContent from '@/components/SettingsContent';
+import SettingsSheet from '@/components/v2/SettingsSheet';
+import PageBoundary from '@/components/v2/PageBoundary';
 import SignalsTab, { SignalsData, DEFAULT_SIGNALS } from '@/components/SignalsTab';
 import PocketDiagnosticsTab, {
   DiagnosticsData,
@@ -263,12 +265,26 @@ function mergeWithDefaults(stored: Record<string, unknown>): ReferenceData {
 // Main component
 // ---------------------------------------------------------------------------
 
+// A8-6: a problem drawing this tab stays in this tab.
 export default function ReferenceScreen() {
+  return (
+    <PageBoundary>
+      <ReferencePage />
+    </PageBoundary>
+  );
+}
+
+function ReferencePage() {
   // Phase 28: pad by the side safe areas so nothing sits under the Duo's tab
   // rail or status column (Nov 10 Duo check F1/F2).
   const sideInsets = useSideInsets();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<SubTab>('Signals');
+  // P30: a sub-tab stays mounted after its first visit and is only hidden, so
+  // its scroll position, open cards and inner toggle are still there.
+  const [visited, setVisited] = useState<readonly SubTab[]>(['Signals']);
+  const isFocused = useIsFocused();
+  const bottomInset = useSafeAreaInsets().bottom; // A9-12
   const [data, setData] = useState<ReferenceData>(DEFAULT_DATA);
   const [loaded, setLoaded] = useState(false);
   // F5 (Nov 15): REFERENCE has no shadow key. If the stored blob failed to
@@ -287,13 +303,22 @@ export default function ReferenceScreen() {
   // whole backup file, and make every page re-read). null = save regardless.
   const savedJson = useRef<string | null>(null);
   const navigation = useNavigation();
+  /** The current save(), for the gear and for leaving the app. */
+  const saveRef = useRef<() => void>(() => {});
 
   useLayoutEffect(() => {
     navigation.setOptions({
       headerRight: () => (
         <HeaderIconButton
           icon="gearshape"
-          onPress={() => setSettingsOpen(true)}
+          onPress={() => {
+            // A7-7: an open field is saved before Settings (and Export) opens.
+            if (Keyboard.isVisible()) {
+              saveRef.current();
+              Keyboard.dismiss();
+            }
+            setSettingsOpen(true);
+          }}
           accessibilityLabel="Settings"
         />
       ),
@@ -391,7 +416,6 @@ export default function ReferenceScreen() {
 
   // v2.1 P17: text typed in a field that never blurred (app switched away, then
   // killed by iOS) used to be lost -- save it on the way out.
-  const saveRef = useRef(save);
   useEffect(() => {
     saveRef.current = save;
   });
@@ -427,7 +451,7 @@ export default function ReferenceScreen() {
     return (
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, { paddingBottom: 40 + bottomInset }]}
         showsVerticalScrollIndicator={false}
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
@@ -480,8 +504,13 @@ export default function ReferenceScreen() {
                   }))
                 }
                 onBlur={save}
+                // P31: long titles wrap instead of scrolling sideways; Return
+                // still closes the keyboard.
+                multiline
+                submitBehavior="blurAndSubmit"
                 returnKeyType="done"
                 autoCorrect={false}
+                accessibilityLabel={`Cue ${index + 1} title`}
                 placeholder="Cue title..."
                 placeholderTextColor="#48484A"
               />
@@ -498,6 +527,7 @@ export default function ReferenceScreen() {
                 }))
               }
               onBlur={save}
+              accessibilityLabel={`Cue ${index + 1} description`}
               placeholder="Description..."
               placeholderTextColor="#48484A"
               multiline
@@ -514,8 +544,8 @@ export default function ReferenceScreen() {
               {index > 0 && <View style={styles.separator} />}
               {/* v2.1 P5: the whole row is the tap target */}
               <EditableField
+                row
                 label={row.label}
-                blockStyle={styles.numbersRow}
                 labelStyle={styles.numbersLabel}
                 inputStyle={styles.numbersInput}
                 value={data.yourNumbers[row.key]}
@@ -533,7 +563,6 @@ export default function ReferenceScreen() {
                 autoCorrect={false}
                 placeholder={row.placeholder}
                 placeholderTextColor="#48484A"
-                textAlign="right"
               />
             </View>
           ))}
@@ -542,9 +571,10 @@ export default function ReferenceScreen() {
         {/* ---- Freetext notes blocks ---- */}
         {NOTES_SECTIONS.map(({ key, label }) => (
           <View key={key} style={styles.card}>
-            <Text style={styles.notesCardLabel}>{label}</Text>
-            <TextInput
-              style={styles.notesCardInput}
+            <EditableField
+              label={label}
+              labelStyle={styles.notesCardLabel}
+              inputStyle={styles.notesCardInput}
               value={getNotesValue(key)}
               onChangeText={v => updateNotes(key, v)}
               onBlur={save}
@@ -582,6 +612,7 @@ export default function ReferenceScreen() {
                 Keyboard.dismiss();
               }
               setActiveTab(t);
+              setVisited(v => (v.includes(t) ? v : [...v, t]));
             }}
             accessibilityLabel="Reference section"
           />
@@ -594,35 +625,31 @@ export default function ReferenceScreen() {
           </View>
         ) : (
           <>
-            {activeTab === 'Signals' && (
-              <SignalsTab
-                data={data.signals}
-                onUpdate={updated => update(prev => ({ ...prev, signals: updated }))}
-                onSave={save}
-              />
-            )}
-            {activeTab === 'Pocket Diagnostics' && (
-              <PocketDiagnosticsTab
-                data={data.pocketDiagnostics}
-                onUpdate={updated => update(prev => ({ ...prev, pocketDiagnostics: updated }))}
-                onSave={save}
-              />
-            )}
-            {activeTab === 'Mental' && renderMentalTab()}
+            {visited.map(t => (
+              <View key={t} style={t === activeTab ? styles.subTab : styles.subTabHidden}>
+                {t === 'Signals' && (
+                  <SignalsTab
+                    data={data.signals}
+                    onUpdate={updated => update(prev => ({ ...prev, signals: updated }))}
+                    onSave={save}
+                  />
+                )}
+                {t === 'Pocket Diagnostics' && (
+                  <PocketDiagnosticsTab
+                    data={data.pocketDiagnostics}
+                    onUpdate={updated => update(prev => ({ ...prev, pocketDiagnostics: updated }))}
+                    onSave={save}
+                    visible={isFocused && t === activeTab}
+                  />
+                )}
+                {t === 'Mental' && renderMentalTab()}
+              </View>
+            ))}
           </>
         )}
       </View>
 
-      {/* Settings Modal */}
-      <Modal
-        visible={settingsOpen}
-        animationType="slide"
-        supportedOrientations={['portrait', 'landscape']}
-        presentationStyle="pageSheet"
-        onRequestClose={() => setSettingsOpen(false)}
-      >
-        <SettingsContent onClose={() => setSettingsOpen(false)} />
-      </Modal>
+      <SettingsSheet visible={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </>
   );
 }
@@ -636,6 +663,9 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#000000',
   },
+
+  subTab: { flex: 1 },
+  subTabHidden: { display: 'none' },
 
   loadingContainer: {
     flex: 1,
@@ -686,51 +716,6 @@ const styles = StyleSheet.create({
   separator: {
     height: 0.5,
     backgroundColor: '#38383A',
-  },
-
-  // ---- Position rows ----
-  scenarioName: {
-    fontSize: 15,
-    fontWeight: '500',
-    color: '#FFFFFF',
-    marginBottom: 14,
-  },
-  feetEyesRow: {
-    flexDirection: 'row',
-    marginBottom: 14,
-  },
-  feetEyesCol: {
-    flex: 1,
-  },
-  feetEyesDivider: {
-    width: 0.5,
-    backgroundColor: '#38383A',
-    marginHorizontal: 14,
-  },
-  subFieldLabel: {
-    fontSize: 10,
-    fontWeight: '500',
-    color: '#8E8E93',
-    letterSpacing: 0.6,
-    marginBottom: 6,
-  },
-  fieldInput: {
-    fontSize: 15,
-    color: '#00CEC9',
-    padding: 0,
-    minHeight: 22,
-  },
-  notesRow: {
-    borderTopWidth: 0.5,
-    borderTopColor: '#38383A',
-    paddingTop: 12,
-  },
-  notesInput: {
-    fontSize: 14,
-    color: '#FFFFFF',
-    padding: 0,
-    minHeight: 20,
-    lineHeight: 20,
   },
 
   // ---- Shot Clock ----
@@ -798,28 +783,22 @@ const styles = StyleSheet.create({
   },
   cueLabelInput: {
     flex: 1,
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '500',
     color: '#FFFFFF',
     padding: 0,
-    minHeight: 22,
+    minHeight: 24,
+    lineHeight: 22,
   },
   cueBodyInput: {
-    fontSize: 14,
+    fontSize: 16,
     color: '#8E8E93',
     padding: 0,
-    minHeight: 40,
-    lineHeight: 20,
+    minHeight: 44,
+    lineHeight: 22,
   },
 
   // ---- Your Numbers ----
-  numbersRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 12,
-    gap: 12,
-  },
   numbersLabel: {
     fontSize: 15,
     color: '#FFFFFF',
@@ -828,9 +807,6 @@ const styles = StyleSheet.create({
   numbersInput: {
     fontSize: 15,
     color: '#00CEC9',
-    padding: 0,
-    minWidth: 90,
-    flexShrink: 1,
   },
 
   // ---- Notes cards ----
@@ -841,14 +817,12 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   notesCardInput: {
-    fontSize: 14,
+    fontSize: 16,
     color: '#FFFFFF',
     padding: 0,
     minHeight: 60,
-    lineHeight: 20,
+    lineHeight: 22,
   },
-
-  // ---- Gear button ----
 
   // ---- Bottom spacer ----
   bottomSpacer: {

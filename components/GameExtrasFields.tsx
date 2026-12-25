@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, Keyboard } from 'react-native';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import type { GameExtrasForm, StartHere } from '@/src/extras';
-import * as Haptics from 'expo-haptics';
+import { haptic } from '@/src/haptics';
 import { formatLine, gameExtrasHaveContent, gameExtrasInvalid } from '@/src/extras';
 
 type Field = keyof GameExtrasForm;
@@ -47,7 +47,7 @@ export default function GameExtrasFields({
       <TouchableOpacity activeOpacity={0.6}
         style={styles.row}
         onPress={() => {
-          Haptics.selectionAsync();
+          haptic.select();
           animateNextLayout();
           setOpen((v) => !v);
         }}
@@ -109,14 +109,14 @@ export default function GameExtrasFields({
       </View>
 
       <View style={styles.row}>
-        <Text style={styles.label}>Switched at frame</Text>
+        <Text style={styles.label}>Switch at</Text>
         <View style={styles.right}>
           <TextInput
             style={styles.input}
             value={value.switchFrame ?? ''}
             onChangeText={(v) => onChange('switchFrame', digits(v, 2))}
             keyboardType="number-pad"
-            placeholder="—"
+            placeholder="frame"
             placeholderTextColor="#48484A"
             maxLength={2}
             returnKeyType="done"
@@ -169,7 +169,8 @@ const styles = StyleSheet.create({
   },
   arrow: { fontSize: 15, color: '#8E8E93' },
   summary: { fontSize: 15, color: '#8E8E93', flexShrink: 1 },
-  ballBtn: { minHeight: 44, justifyContent: 'center', maxWidth: 140, paddingLeft: 6 },
+  // A9-11: shrinks, so a long ball name ends in "..." instead of running off the card
+  ballBtn: { minHeight: 44, justifyContent: 'center', maxWidth: 140, paddingLeft: 6, flexShrink: 1 },
   ballSet: { fontSize: 15, color: '#00CEC9' },
-  ballDim: { fontSize: 15, color: '#48484A' },
+  ballDim: { fontSize: 15, color: '#8E8E93' },
 });

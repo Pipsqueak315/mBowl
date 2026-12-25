@@ -12,7 +12,7 @@
 import { Pressable, Text, View, StyleSheet } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { router } from 'expo-router';
-import * as Haptics from 'expo-haptics';
+import { haptic } from '@/src/haptics';
 import { requestLiveGame } from '@/src/v2/liveGame';
 import { color } from '@/src/v2/theme';
 
@@ -23,9 +23,11 @@ const EDGE_OFFSET = 24;
 export default function LiveGameRailButton({
   gameNumber,
   side,
+  enabled,
 }: {
   gameNumber: number;
   side: 'left' | 'right';
+  enabled: boolean;
 }) {
   return (
     <View
@@ -39,7 +41,8 @@ export default function LiveGameRailButton({
       <BlurView intensity={60} tint="systemChromeMaterialDark" style={styles.glass}>
         <Pressable
           onPress={() => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            if (!enabled) return; // S11: the game is already opening
+            haptic.tap();
             requestLiveGame();
             router.navigate('/(tabs)/log');
           }}

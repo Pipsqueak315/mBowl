@@ -1,6 +1,7 @@
 // v2.1 P46: the one date helper (real src/dates.ts) -- local days, week numbers.
 import { check, eq, done } from './lib.mjs';
 import * as D from '../../src/dates.ts';
+import { bytesToText, certReminderAt, parseCertExpiry } from '../../src/cert.ts';
 import { getSeasons } from '../../src/seasons.ts';
 
 eq(D.toISODate(new Date(2026, 0, 5, 23, 59)), '2026-01-05', 'late evening stays on its own local day');
@@ -24,5 +25,29 @@ const last = seasons[seasons.length - 1];
 const d = D.parseISODate(last.start);
 d.setDate(d.getDate() + 70);
 eq(D.weekFor(d, null), 11, 'ten weeks in is week 11 (counted from the season, not from 2025)');
+
+// --- S19 / S10: is the form's date old, and should the app ask? ---
+const on = (y, m, day, h, min = 0) => new Date(y, m - 1, day, h, min);
+const sat = on(2026, 12, 26, 18);
+eq(D.formDateIsStale(sat, sat.getTime(), on(2026, 12, 26, 23, 59)), false, 'same day');
+eq(D.formDateIsStale(sat, on(2026, 12, 26, 23).getTime(), on(2026, 12, 27, 0, 30)), false, 'a league night past midnight keeps its date');
+eq(D.formDateIsStale(sat, on(2026, 12, 26, 21, 45).getTime(), on(2026, 12, 27, 9, 30)), true, 'the next morning it is old');
+eq(D.shouldAskAboutDate(on(2026, 12, 25, 20), false, sat), true, 'opponent typed Friday, opened Saturday: ask');
+eq(D.shouldAskAboutDate(on(2026, 12, 25, 20), true, sat), false, 'something was bowled: that date is right');
+eq(D.shouldAskAboutDate(on(2026, 12, 26, 9), false, sat), false, 'already today');
+eq(D.shouldAskAboutDate(on(2027, 1, 2, 9), false, sat), false, 'a date still to come was picked');
+eq(D.byDateAscending([{ date: 'b', n: 3 }, { date: 'a', n: 2 }, { date: 'a', n: 1 }]).map((x) => x.n), [1, 2, 3], 'two nights on one date stay in the order they were bowled');
+
+// --- S7: the certificate's own end date ---
+const plist = '\u0000\u0001junk<key>CreationDate</key>\n\t<date>2026-12-20T05:12:33Z</date>\n\t<key>ExpirationDate</key>\n\t<date>2026-12-27T05:12:33Z</date>\u0099';
+const bytes = Uint8Array.from([...plist].map((ch) => ch.charCodeAt(0)));
+const ends = parseCertExpiry(bytesToText(bytes));
+eq(ends?.toISOString(), '2026-12-27T05:12:33.000Z', 'reads the end date out of the binary profile');
+eq([parseCertExpiry('nothing here'), parseCertExpiry('<key>ExpirationDate</key><date>soon</date>')], [null, null], 'no date, or a bad one: null');
+eq(bytesToText(new Uint8Array(10000).fill(65)).length, 10000, 'long files come through whole');
+const hours = (h) => new Date(ends.getTime() - h * 3600e3);
+eq(certReminderAt(ends, hours(100))?.getTime(), hours(24).getTime(), 'reminds a day before');
+eq(certReminderAt(ends, hours(10))?.getTime(), hours(3).getTime(), 'opened on the last day: three hours before');
+eq(certReminderAt(ends, hours(1)), null, 'too late for a reminder');
 
 done('dates');

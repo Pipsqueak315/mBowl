@@ -125,7 +125,7 @@ const compactStyles: FrameStyles = StyleSheet.create({
   frameThrowChip: { fontSize: 9, fontWeight: '500', color: '#FFFFFF' },
   strikeChip: { color: '#00CEC9' },
   frameNumberRow: { marginTop: 1 },
-  frameNumberText: { fontSize: 7, color: '#48484A', fontWeight: '500' },
+  frameNumberText: { fontSize: 8, color: '#8E8E93', fontWeight: '500' }, // A9-14
   miniDeck: { gap: 1 },
   miniRow: { flexDirection: 'row', justifyContent: 'center', gap: 1 },
   miniPin: { width: 4, height: 4, borderRadius: 2 },
@@ -178,7 +178,7 @@ const fullStyles: FrameStyles = StyleSheet.create({
     paddingTop: 2,
   },
   frameNumberText: {
-    color: '#48484A',
+    color: '#8E8E93',
     fontSize: 8,
   },
   miniDeck: {

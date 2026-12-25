@@ -2,7 +2,7 @@
 import { check, eq, done } from './lib.mjs';
 import * as T from '../../src/stats.ts';
 import { countFrames, frameKind, firstBallPins } from '../../src/frames.ts';
-import { sessionsToCsv, computeHouseStats, DEFAULT_HOUSE } from '../../src/extras.ts';
+import { sessionsToCsv, computeHouseStats, computeSpeedStats, DEFAULT_HOUSE } from '../../src/extras.ts';
 
 const f = (...throws) => ({ throws });
 const session = (games, over = {}) => ({
@@ -71,6 +71,14 @@ eq(hist.filter((b) => b.count).map((b) => [b.label, b.count]), [['100–119', 2]
 
 eq(T.buildBallStats([session([{ score: 200, ball: 'A' }, { score: 180, ball: 'A' }, { score: 210, ball: 'B' }, { score: null, ball: 'B' }, { score: 100, ball: null }])]),
   [{ ball: 'B', count: 1, avg: 210 }, { ball: 'A', count: 2, avg: 190 }], 'balls: best average first, unscored and unnamed games left out');
+
+const low = T.buildHistogram([session([{ score: 95 }, { score: 99 }, { score: 180 }])]);
+eq(low.filter((b) => b.count).map((b) => [b.label, b.count]), [['Under 100', 2], ['180–199', 1]], 'distribution: games under 100 are not dropped');
+const sameDay = [session([{ score: 200 }, { score: 200 }, { score: 200 }], { id: 2 }), session([{ score: 100 }, { score: 100 }, { score: 100 }], { id: 1 })];
+eq([T.buildSeriesData(sameDay).data, T.buildGameData(sameDay).data[0]], [[300, 600], 100], 'charts: two nights on one date, the first bowled comes first');
+eq(T.calcMetrics([session([{ score: 300, frames: [...nine(f('X')), f('X', 'X', 'X')] }])]).frameStats.spareRate, null, 'a 300 has no spare chances, not 0% spares');
+const sp = computeSpeedStats([session([16, 16.2, 16.3, 16.6].map((speed, i) => ({ speed, score: 100 + i })))]);
+eq([sp.slowerMax, sp.slowerAvg, sp.fasterAvg], [16.2, 100.5, 102.5], 'ball speed: the label is a speed on its own side');
 
 const houses = computeHouseStats([session([{ score: 200 }, { score: 180 }]), session([{ score: 150 }], { house: 'Away' })]);
 eq(houses.map((h) => [h.house, h.games, h.avg]), [[DEFAULT_HOUSE, 2, 190], ['Away', 1, 150]], 'houses: a night without one counts as the home house');

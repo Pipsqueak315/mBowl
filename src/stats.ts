@@ -2,12 +2,14 @@
 // checks test the real code (scripts/checks/stats.check.mjs, phase24-verify.mjs).
 // Everything is computed at read time from saved sessions; nothing is stored.
 import type { GameEntry, Session } from './types';
+import { byDateAscending } from './dates';
 import { computeLeaveStats } from './leaveUtils';
-import { countFrames, firstBallPins, frameIsMark, frameIsOpen } from './frames';
+import { countFrames, firstBallPins, frameIsMark, frameIsOpen, hasFramedScore } from './frames';
 
 export interface FrameStats {
   strikeRate: number;
-  spareRate: number;
+  /** Null when every frame was a strike: no spare chance, not 0%. */
+  spareRate: number | null;
   opensPerGame: number;
 }
 
@@ -68,9 +70,7 @@ export function calcMetrics(sessions: Session[]): Metrics | null {
     if (total != null && total > highSeries) highSeries = total;
   }
 
-  const gamesWithFrames = allGames.filter(
-    g => Array.isArray(g.frames) && g.frames.length > 0,
-  );
+  const gamesWithFrames = allGames.filter(hasFramedScore);
 
   let frameStats: FrameStats | null = null;
   if (gamesWithFrames.length > 0) {
@@ -85,7 +85,7 @@ export function calcMetrics(sessions: Session[]): Metrics | null {
     const totalFrames = strikes + spareOpps;
     frameStats = {
       strikeRate: totalFrames > 0 ? (strikes / totalFrames) * 100 : 0,
-      spareRate: spareOpps > 0 ? (spares / spareOpps) * 100 : 0,
+      spareRate: spareOpps > 0 ? (spares / spareOpps) * 100 : null,
       opensPerGame: gamesWithFrames.length > 0 ? opens / gamesWithFrames.length : 0,
     };
   }
@@ -117,7 +117,7 @@ export function calcFrameStats(
 // Build series-per-session data (one point per 3-game session, chronological).
 // Non-3-game sessions are excluded (Phase 24 Part 6b), same rule as High Series.
 export function buildSeriesData(sessions: Session[]): ChartPoint | null {
-  const sorted = [...sessions].sort((a, b) => a.date.localeCompare(b.date));
+  const sorted = byDateAscending(sessions);
   const labels: string[] = [];
   const data: number[] = [];
 
@@ -137,7 +137,7 @@ export function buildSeriesData(sessions: Session[]): ChartPoint | null {
 
 // Build game-by-game data (every individual game in chronological order)
 export function buildGameData(sessions: Session[]): ChartPoint | null {
-  const sorted = [...sessions].sort((a, b) => a.date.localeCompare(b.date));
+  const sorted = byDateAscending(sessions);
   const data: number[] = [];
   const labels: string[] = [];
 
@@ -154,6 +154,7 @@ export function buildGameData(sessions: Session[]): ChartPoint | null {
 
 // --- Score Distribution ---
 const HIST_BUCKETS: { label: string; min: number; max: number }[] = [
+  { label: 'Under 100', min: 0, max: 99 }, // A5-8: they used to vanish
   { label: '100–119', min: 100, max: 119 },
   { label: '120–139', min: 120, max: 139 },
   { label: '140–159', min: 140, max: 159 },
@@ -242,7 +243,7 @@ export function calcAdvancedStats(sessions: Session[]): AdvancedStats {
 
   for (const s of sessions) {
     for (const g of s.games) {
-      if (!Array.isArray(g.frames) || g.frames.length === 0) continue;
+      if (!hasFramedScore(g) || !g.frames) continue;
       const frames = g.frames;
       gamesWithFrames++;
 

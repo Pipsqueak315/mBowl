@@ -1,4 +1,4 @@
-import { firstBallPins, frameIsMark, frameIsOpen, frameKind } from './frames';
+import { firstBallPins, frameIsMark, frameIsOpen, frameKind, hasFramedScore } from './frames';
 import type { Session, ThrowEntry } from './types';
 
 // ---------------------------------------------------------------------------
@@ -50,7 +50,7 @@ export function computeTiltCost(sessions: Session[]): TiltCost {
   for (const s of sessions ?? []) {
     for (const g of s?.games ?? []) {
       const frames = g?.frames;
-      if (!Array.isArray(frames) || frames.length === 0) continue;
+      if (!hasFramedScore(g) || !frames) continue;
       games++;
       // n = finished frames from frame 1 (stops at the first unfinished one),
       // k = opens among them.

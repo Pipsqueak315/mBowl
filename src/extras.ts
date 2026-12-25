@@ -1,7 +1,8 @@
 // Phase 31B helpers: per-game extras (speed, line, ball switch), per-session
 // extras (house, condition, spare drill), ball wear, miss tags, season recap,
 // CSV export. Everything here is pure -- read-time math over saved sessions.
-import { countFrames, type FrameCounts } from './frames';
+import { countFrames, hasFramedScore, type FrameCounts } from './frames';
+import { byDateAscending } from './dates';
 import type {
   Ball,
   DrillCounts,
@@ -110,19 +111,45 @@ export function isCondition(v: unknown): v is LaneCondition {
   return v === 'fresh' || v === 'broken' || v === 'pattern';
 }
 
-/** The house on the most recent session that has one, else Earl Anthony's. */
-export function lastHouse(sessions: Session[]): string {
-  let best: Session | null = null;
-  for (const s of sessions) {
-    if (!s.house?.trim()) continue;
-    if (!best || s.date > best.date) best = s;
-  }
-  return best?.house?.trim() || DEFAULT_HOUSE;
+// A4-2: one house typed two ways ("Earl Anthony's" with a curly apostrophe,
+// different capitals, a double space) is one house. Compared by this key;
+// what was typed is saved as it is.
+function tidyHouse(name: string): string {
+  return name.replace(/[\u2018\u2019\u02BC\u0060\u00B4]/g, "'").replace(/\s+/g, ' ').trim();
+}
+export function houseKey(name: string): string {
+  return tidyHouse(name).toLowerCase();
 }
 
 /** Session house for stats: unset = the home house (all history was there). */
 export function houseOf(s: Session): string {
-  return s.house?.trim() || DEFAULT_HOUSE;
+  const name = tidyHouse(s.house ?? '');
+  return !name || houseKey(name) === houseKey(DEFAULT_HOUSE) ? DEFAULT_HOUSE : name;
+}
+
+/** The house a new form starts with: the latest league or makeup night's (a new
+ *  form is a League form, and an away tournament must not become the default),
+ *  else the latest of any night, else Earl Anthony's. */
+export function lastHouse(sessions: Session[]): string {
+  let best: Session | null = null;
+  let bestHome: Session | null = null;
+  for (const s of sessions) {
+    if (typeof s.house !== 'string' || !s.house.trim()) continue;
+    if (!best || s.date > best.date) best = s;
+    if ((s.type === 'league' || s.type === 'makeup') && (!bestHome || s.date > bestHome.date)) bestHome = s;
+  }
+  const from = bestHome ?? best;
+  return from ? houseOf(from) : DEFAULT_HOUSE;
+}
+
+/** One spelling per house across these sessions (the first one met). */
+export function houseNames(sessions: Session[]): (s: Session) => string {
+  const names = new Map<string, string>();
+  for (const s of sessions) {
+    const name = houseOf(s);
+    if (!names.has(houseKey(name))) names.set(houseKey(name), name);
+  }
+  return (s) => names.get(houseKey(houseOf(s))) ?? houseOf(s);
 }
 
 // ---------------------------------------------------------------------------
@@ -287,7 +314,7 @@ export function computeMissStats(sessions: Session[]): MissStats {
   for (const s of sessions) {
     (s.games ?? []).forEach((g, gi) => {
       const frames = g.frames ?? [];
-      if (!frames.length) return;
+      if (!hasFramedScore(g)) return;
       let tags = 0;
       let yank = false;
       for (const f of frames) {
@@ -324,6 +351,21 @@ export function computeMissStats(sessions: Session[]): MissStats {
   };
 }
 
+/** A2-7: every frame and throw note of a game, in the order they were bowled --
+ *  they were saved but shown nowhere outside Log Frames. */
+export function frameNoteLines(g: Pick<GameEntry, 'frames'>): string[] {
+  const lines: string[] = [];
+  (g.frames ?? []).slice(0, 10).forEach((f, i) => {
+    const note = f?.note?.trim();
+    if (note) lines.push(`F${i + 1}: ${note}`);
+    for (let b = 0; b < 3; b++) {
+      const t = f?.throwNotes?.[b]?.trim();
+      if (t) lines.push(`F${i + 1}, ball ${b + 1}: ${t}`);
+    }
+  });
+  return lines;
+}
+
 // ---------------------------------------------------------------------------
 // Speed + condition splits
 // ---------------------------------------------------------------------------
@@ -334,6 +376,9 @@ export type SpeedStats = {
   /** Average score in games above the median speed vs at/below it. */
   fasterAvg: number | null;
   slowerAvg: number | null;
+  /** The fastest speed in the slower half: a real logged speed, so the card's
+   *  "16.2 or slower" can't put a game on the wrong side (A5-6). */
+  slowerMax: number | null;
   median: number | null;
 };
 
@@ -346,7 +391,7 @@ export function computeSpeedStats(sessions: Session[]): SpeedStats {
       }
     }
   }
-  if (!pts.length) return { games: 0, avgSpeed: null, fasterAvg: null, slowerAvg: null, median: null };
+  if (!pts.length) return { games: 0, avgSpeed: null, fasterAvg: null, slowerAvg: null, slowerMax: null, median: null };
   const speeds = pts.map((p) => p.speed).sort((a, b) => a - b);
   const mid = Math.floor(speeds.length / 2);
   const median = speeds.length % 2 ? speeds[mid] : (speeds[mid - 1] + speeds[mid]) / 2;
@@ -358,6 +403,7 @@ export function computeSpeedStats(sessions: Session[]): SpeedStats {
     avgSpeed: avg(speeds),
     fasterAvg: faster.length ? avg(faster) : null,
     slowerAvg: slower.length ? avg(slower) : null,
+    slowerMax: Math.max(...speeds.filter((s) => s <= median)),
     median,
   };
 }
@@ -389,8 +435,9 @@ export type HouseRow = { house: string; games: number; avg: number };
 
 export function computeHouseStats(sessions: Session[]): HouseRow[] {
   const acc = new Map<string, { pins: number; n: number }>();
+  const nameOf = houseNames(sessions);
   for (const s of sessions) {
-    const h = houseOf(s);
+    const h = nameOf(s);
     for (const g of s.games ?? []) {
       if (g.score == null) continue;
       const e = acc.get(h) ?? { pins: 0, n: 0 };
@@ -457,8 +504,10 @@ export function computeSeasonRecap(sessions: Session[]): SeasonRecap {
 function csvCell(v: unknown): string {
   if (v === null || v === undefined) return '';
   let s = String(v);
-  // A text cell starting with = + @ would run as a spreadsheet formula.
-  if (typeof v === 'string' && /^[=+@]/.test(s)) s = "'" + s;
+  // A text cell starting with = + - @ (or a tab / return) would run as a
+  // spreadsheet formula (A4-4: a note like "- too fast early" showed #NAME?).
+  // Numbers aren't strings here, so a real negative number is left alone.
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
@@ -475,7 +524,8 @@ function frameCounts(frames: GameEntry['frames']): FrameCounts | null {
 
 export function sessionsToCsv(sessions: Session[]): string {
   const rows: string[] = [CSV_HEADER.join(',')];
-  const sorted = [...sessions].sort((a, b) => a.date.localeCompare(b.date));
+  const sorted = byDateAscending(sessions);
+  const nameOf = houseNames(sorted);
   for (const s of sorted) {
     (s.games ?? []).forEach((g, gi) => {
       const fc = frameCounts(g.frames);
@@ -486,7 +536,7 @@ export function sessionsToCsv(sessions: Session[]): string {
           s.week,
           s.opponent,
           s.name,
-          houseOf(s),
+          nameOf(s),
           isCondition(s.condition) ? CONDITION_LABELS[s.condition] : '',
           g.game ?? gi + 1,
           g.score,

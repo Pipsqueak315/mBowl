@@ -350,6 +350,19 @@ export function summarizeBackup(json: string): { summary: BackupSummary } | { er
   return { summary: { sessions: sessions.length, games, exportedAt } };
 }
 
+/** S3: what the automatic backup file on the phone holds right now, for the
+ *  Restore question. Read-only. */
+export async function inspectBackupFile(): Promise<{ summary: BackupSummary } | { error: string }> {
+  try {
+    const file = backupFile();
+    if (!file.exists) return { error: 'There is no automatic backup on this phone yet.' };
+    return summarizeBackup(await file.text());
+  } catch (e) {
+    console.error('[backup] inspectBackupFile failed', e);
+    return { error: 'The automatic backup could not be read.' };
+  }
+}
+
 async function restoreFromJson(json: string): Promise<Result> {
   const checked = checkPayload(json);
   if (!checked.ok) return { success: false, error: checked.error };
@@ -606,7 +619,9 @@ export async function exportCsv(csv: string): Promise<Result> {
     const d = new Date();
     const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const file = new File(Paths.cache, `mBowl-games-${stamp}.csv`);
-    await file.write(csv);
+    // A4-4: the byte-order mark is how Excel on Windows knows it's UTF-8 (curly
+    // quotes and dashes in notes came out garbled).
+    await file.write('\uFEFF' + csv);
     await Sharing.shareAsync(file.uri, {
       mimeType: 'text/csv',
       UTI: 'public.comma-separated-values-text',

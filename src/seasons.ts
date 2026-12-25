@@ -73,3 +73,10 @@ export function currentSeason(
   }
   return null;
 }
+
+/** A7-3 / V4-1: how many of these dates a changed season list would leave in no
+ *  season at all (a season only reaches forward, so it's always the ones before
+ *  the first start). They still show under All-Time. */
+export function newlyOutside(dates: readonly string[], before: Season[], after: Season[]): number {
+  return dates.filter((d) => seasonForDate(d, before) !== null && seasonForDate(d, after) === null).length;
+}

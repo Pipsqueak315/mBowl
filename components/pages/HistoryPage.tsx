@@ -1,8 +1,11 @@
 import { framesParam } from '@/src/framesParam';
-import { CONDITION_LABELS, DRILL_LABELS, DRILL_TARGETS, formatLine, isCondition, normalizeDrill, MISS_LABELS, isMissTag } from '@/src/extras';
+import { CONDITION_LABELS, DRILL_LABELS, DRILL_TARGETS, formatLine, isCondition, normalizeDrill, MISS_LABELS, frameNoteLines, isMissTag } from '@/src/extras';
 import type { MissTag } from '@/src/types';
 import { useState, useLayoutEffect, useCallback, useRef, useEffect } from 'react';
-import SettingsContent from '@/components/SettingsContent';
+import SettingsSheet from '@/components/v2/SettingsSheet';
+import { emptyCopy } from '@/src/emptyCopy';
+import { confirmDestructive } from '@/src/confirm';
+import { sameThrows } from '@/src/scoring';
 import EditSessionModal, { type EditableSession } from '@/components/EditSessionModal';
 import {
   View,
@@ -11,7 +14,6 @@ import {
   TouchableOpacity,
   Pressable,
   StyleSheet,
-  Modal,
   Alert,
   ActivityIndicator,
   Platform,
@@ -51,29 +53,6 @@ type FilterType = TypeFilter;
 const SWIPE_EDIT = '#0A84FF';
 
 
-// v2.1 P12: the empty state names the season. History opens on the current
-// season, so on the first night of a new one it said "No sessions yet" with
-// all of last season still there.
-const TYPE_WORD: Record<FilterType, string> = {
-  all: '',
-  league: 'league ',
-  makeup: 'makeup ',
-  practice: 'practice ',
-  tournament: 'tournament ',
-};
-
-function emptyCopy(filter: FilterType, seasonLabel: string | null, anySessions: boolean) {
-  const title = seasonLabel
-    ? `No ${TYPE_WORD[filter]}sessions in ${seasonLabel} yet`
-    : `No ${TYPE_WORD[filter]}sessions yet`;
-  const subtitle = !anySessions
-    ? 'Log your first session to see it here.'
-    : seasonLabel
-      ? 'Pick another season or All-Time from the menu above.'
-      : 'Nothing matches this filter yet.';
-  return { title, subtitle };
-}
-
 function sessionAvg(games: GameEntry[]): number {
   const scored = games.filter(g => g.score != null);
   if (!scored.length) return 0;
@@ -82,6 +61,12 @@ function sessionAvg(games: GameEntry[]): number {
 
 function seriesTotal(games: GameEntry[]): number {
   return games.reduce((sum, g) => sum + (g.score ?? 0), 0);
+}
+
+// A4-6: the series colors are for three games; a two- or four-game night is
+// judged by what three games at its average would be.
+function nightColor(avg: number): string {
+  return seriesColor(Math.round(avg * 3));
 }
 
 function typeBadgeColor(type: Session['type']): string {
@@ -94,7 +79,8 @@ function typeBadgeColor(type: Session['type']): string {
 }
 
 function typeBadgeTextColor(type: Session['type']): string {
-  return type === 'tournament' ? '#000000' : '#FFFFFF';
+  // A9-14: white on teal / orange / yellow is about 2:1, black over 10:1.
+  return type === 'practice' ? '#FFFFFF' : '#000000';
 }
 
 function typeLabel(type: Session['type']): string {
@@ -117,13 +103,13 @@ function MadeCutBadge({ madeCut }: { madeCut: string | null }) {
   if (madeCut === 'Yes') {
     return (
       <View style={[styles.madeCutBadge, { backgroundColor: '#30D158' }]}>
-        <Text style={styles.madeCutText}>Made Cut</Text>
+        <Text style={[styles.madeCutText, styles.madeCutTextDark]}>Made cut</Text>
       </View>
     );
   }
   return (
     <View style={[styles.madeCutBadge, { backgroundColor: '#FF453A' }]}>
-      <Text style={styles.madeCutText}>Missed Cut</Text>
+      <Text style={styles.madeCutText}>Missed cut</Text>
     </View>
   );
 }
@@ -162,7 +148,9 @@ function ShareCardView({ session }: { session: Session }) {
           {session.name ? <Text style={sc.tournName}>{session.name}</Text> : null}
           {session.madeCut && session.madeCut !== 'N/A' ? (
             <View style={[sc.madeCutBadge, { backgroundColor: session.madeCut === 'Yes' ? '#30D158' : '#FF453A' }]}>
-              <Text style={sc.madeCutText}>{session.madeCut === 'Yes' ? 'Made Cut' : 'Missed Cut'}</Text>
+              <Text style={[sc.madeCutText, session.madeCut === 'Yes' && { color: '#000000' }]}>
+                {session.madeCut === 'Yes' ? 'Made cut' : 'Missed cut'}
+              </Text>
             </View>
           ) : null}
           {session.placement ? <Text style={sc.placement}>Finish: {session.placement}</Text> : null}
@@ -176,7 +164,7 @@ function ShareCardView({ session }: { session: Session }) {
             <Text style={[sc.gameScore, { color: scoreColor(g.score as number, avg) }]}>
               {g.score}
             </Text>
-            {g.ball ? <Text style={sc.gameBall}>{g.ball}</Text> : null}
+            {g.ball ? <Text style={sc.gameBall} numberOfLines={2}>{g.ball}</Text> : null}
           </View>
         ))}
       </View>
@@ -185,7 +173,7 @@ function ShareCardView({ session }: { session: Session }) {
       {!isPractice && (
         <View style={sc.seriesRow}>
           <Text style={sc.seriesLabel}>Series</Text>
-          <Text style={[sc.seriesScore, { color: seriesColor(series) }]}>{series}</Text>
+          <Text style={[sc.seriesScore, { color: nightColor(avg) }]}>{series}</Text>
         </View>
       )}
 
@@ -252,8 +240,10 @@ const sc = StyleSheet.create({
   madeCutBadge: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 5 },
   madeCutText: { fontSize: 10, fontWeight: '600', color: '#FFFFFF' },
   placement: { fontSize: 12, color: '#8E8E93' },
-  gamesRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 14 },
-  gameItem: { alignItems: 'center', gap: 3 },
+  // A9-11: games share the width and wrap after four, so long ball names no
+  // longer run off the shared image.
+  gamesRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 10 },
+  gameItem: { flexGrow: 1, flexShrink: 1, flexBasis: '20%', alignItems: 'center', gap: 3 },
   gameScore: { fontSize: 28, fontWeight: '400' },
   gameBall: { fontSize: 10, color: '#8E8E93', textAlign: 'center' },
   seriesRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'flex-end', gap: 6 },
@@ -297,36 +287,51 @@ function SessionCard({
   const isPractice = session.type === 'practice';
   const frameStats = expanded ? calcFrameStats(session.games) : null;
 
+  // P32: the share card is built only while sharing (it used to sit off-screen
+  // under every open row). handleShare mounts it; its first layout takes the
+  // picture. The refs stop a second tap and a second layout.
+  const sharingRef = useRef(false);
+  const capturingRef = useRef(false);
+
   async function handleShare() {
-    if (Platform.OS !== 'ios') return;
-    const canShare = await Sharing.isAvailableAsync();
-    if (!canShare) return;
+    if (Platform.OS !== 'ios' || sharingRef.current) return;
+    sharingRef.current = true;
     haptic.tap(); // v2.1 P7: on the tap, not after the share sheet closes
-    setSharing(true);
+    const canShare = await Sharing.isAvailableAsync().catch(() => false);
+    if (canShare) setSharing(true);
+    else sharingRef.current = false;
+  }
+
+  async function captureAndShare() {
+    if (!sharingRef.current || capturingRef.current) return;
+    capturingRef.current = true;
+    let uri: string | null = null;
     try {
-      await new Promise<void>((resolve) => setTimeout(resolve, 100));
-      const uri = await captureRef(shareCardRef, { format: 'png', quality: 1 });
-      await Sharing.shareAsync(uri, { mimeType: 'image/png', UTI: 'public.png' });
+      // Laid out now; two frames later it is drawn too.
+      await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+      uri = await captureRef(shareCardRef, { format: 'png', quality: 1 });
+    } catch (e) {
+      console.error('[history] share card failed', e);
+      Alert.alert("Couldn't make the image", 'Try sharing this session again.');
+    }
+    try {
+      if (uri) await Sharing.shareAsync(uri, { mimeType: 'image/png', UTI: 'public.png' });
     } catch {
-      // share cancelled or failed — silent
+      // the share sheet was closed -- nothing to say
     } finally {
+      sharingRef.current = false;
+      capturingRef.current = false;
       setSharing(false);
     }
   }
 
-  const confirmDelete = () => {
-    Alert.alert('Delete this session?', 'Its games and frames will be removed from History and Stats.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => {
-          haptic.warning();
-          onDelete(session.id);
-        },
-      },
-    ]);
-  };
+  const confirmDelete = () =>
+    confirmDestructive({
+      title: 'Delete this session?',
+      message: 'Its games and frames will be removed from History and Stats.',
+      action: 'Delete session',
+      onConfirm: () => onDelete(session.id),
+    });
 
   return (
     <SwipeRow
@@ -345,6 +350,21 @@ function SessionCard({
         onPress={() => {
           animateNextLayout();
           setExpanded((e) => !e);
+        }}
+        // P37 / A9-13: a row is one element for VoiceOver, so the swipe actions
+        // and the Share button inside it are offered as actions.
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        accessibilityActions={[
+          { name: 'edit', label: 'Edit' },
+          { name: 'share', label: 'Share' },
+          { name: 'delete', label: 'Delete' },
+        ]}
+        onAccessibilityAction={(e: { nativeEvent: { actionName: string } }) => {
+          const action = e.nativeEvent.actionName;
+          if (action === 'edit') onEdit(session);
+          else if (action === 'share') void handleShare();
+          else if (action === 'delete') confirmDelete();
         }}
         style={({ pressed }) => [
           styles.card,
@@ -379,7 +399,7 @@ function SessionCard({
             </View>
             {!isPractice && (
               <View style={styles.seriesWrap}>
-                <View style={[styles.seriesDot, { backgroundColor: seriesColor(series) }]} />
+                <View style={[styles.seriesDot, { backgroundColor: nightColor(avg) }]} />
                 <Text style={styles.seriesTotal}>{series}</Text>
               </View>
             )}
@@ -402,7 +422,7 @@ function SessionCard({
                 <View style={styles.gameRowHeader}>
                   <Text style={styles.gameLabel}>Game {g.game}</Text>
                   <Text
-                    style={[styles.gameExpandScore, { color: g.score == null ? '#48484A' : scoreColor(g.score, avg) }]}
+                    style={[styles.gameExpandScore, { color: g.score == null ? '#8E8E93' : scoreColor(g.score, avg) }]}
                   >
                     {g.score ?? '—'}
                   </Text>
@@ -419,6 +439,10 @@ function SessionCard({
                 {g.frames && g.frames.length === 10 ? (
                   <FrameGrid frames={g.frames} variant="full" />
                 ) : null}
+                {/* A2-7 (Marcus, Dec 24): notes typed in Log Frames */}
+                {frameNoteLines(g).map((line, k) => (
+                  <Text key={k} style={styles.gameNotes}>{line}</Text>
+                ))}
               </View>
             ))}
 
@@ -494,10 +518,12 @@ function SessionCard({
           </View>
         )}
 
-        {/* Off-screen capture view for share card — always mounted when expanded */}
-        {expanded && (
+        {/* The share card, off-screen, only while sharing (P32) */}
+        {sharing && (
           <View
             ref={shareCardRef}
+            onLayout={() => void captureAndShare()}
+            accessibilityElementsHidden
             style={[styles.offScreenCapture, { width: SHARE_CARD_WIDTH }]}
             collapsable={false}
           >
@@ -712,9 +738,11 @@ export default function HistoryPage({ embedded = false }: { embedded?: boolean }
           const r = result;
           reopenWith = {
             ...pending.session,
+            // A4-3: no ball changed (a tag, a note) -> a score Marcus chose over
+            // the frames' own stays. A blank one is filled from the frames.
             games: pending.session.games.map((g, i) =>
               i === r.gameIndex
-                ? { ...g, score: r.score, frames: r.frames }
+                ? { ...g, score: g.score != null && sameThrows(g.frames, r.frames) ? g.score : r.score, frames: r.frames }
                 : g
             ),
           };
@@ -781,6 +809,7 @@ export default function HistoryPage({ embedded = false }: { embedded?: boolean }
         return false;
       }
       shownRef.current = null; // the next focus load always redraws from disk
+      if (next.length < fresh.value.length) animateNextLayout(); // a deleted row closes up (A9-10)
       setSessions([...next].sort((a, b) => b.date.localeCompare(a.date)));
       void writeBackup();
       notifyDataChanged('history');
@@ -838,6 +867,9 @@ export default function HistoryPage({ embedded = false }: { embedded?: boolean }
     liveSession: EditableSession,
     wasDirty: boolean,
   ) => {
+    // A4-5: a second tap while the first is opening Log Frames would swap the
+    // token, and the finished frames would then be turned away.
+    if (pendingFrameEditRef.current) return;
     const game = liveSession.games[gameIndex];
     const priorScores = liveSession.games
       .slice(0, gameIndex)
@@ -859,6 +891,7 @@ export default function HistoryPage({ embedded = false }: { embedded?: boolean }
     filter,
     seasonSel === ALL_TIME ? null : seasons.find((x) => x.id === seasonSel)?.label ?? null,
     sessions.length > 0,
+    'Log your first session to see it here.',
   );
   // Season pills: most-recent season first, then All-Time (matches Stats).
   const seasonPills = [...resolveSeasonRanges(seasons)]
@@ -944,16 +977,7 @@ export default function HistoryPage({ embedded = false }: { embedded?: boolean }
         )}
       </View>
 
-      {/* Settings modal */}
-      <Modal
-        visible={settingsOpen}
-        animationType="slide"
-        supportedOrientations={['portrait', 'landscape']}
-        presentationStyle="pageSheet"
-        onRequestClose={() => setSettingsOpen(false)}
-      >
-        <SettingsContent onClose={() => setSettingsOpen(false)} />
-      </Modal>
+      <SettingsSheet visible={settingsOpen} onClose={() => setSettingsOpen(false)} />
 
       {/* Edit session modal */}
       <EditSessionModal
@@ -1163,6 +1187,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
+  madeCutTextDark: { color: '#000000' },
   tournamentPlacement: {
     color: '#8E8E93',
     fontSize: 13,
@@ -1181,7 +1206,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingVertical: 10,
+    minHeight: 44, // S17
     marginTop: 4,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: '#38383A',
@@ -1193,21 +1218,4 @@ const styles = StyleSheet.create({
     backgroundColor: '#1C1C1E',
   },
 
-  // Settings modal
-  modal: {
-    flex: 1,
-    backgroundColor: '#1C1C1E',
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    padding: 16,
-    borderBottomWidth: 0.5,
-    borderBottomColor: '#38383A',
-  },
-  doneText: {
-    color: '#00CEC9',
-    fontSize: 17,
-    fontWeight: '600',
-  },
 });

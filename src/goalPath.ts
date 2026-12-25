@@ -1,3 +1,4 @@
+import { calcWeek, parseISODateOrNull } from './dates';
 import type { Session } from './types';
 
 // ---------------------------------------------------------------------------
@@ -12,6 +13,9 @@ import type { Session } from './types';
 // don't count toward a league average). Weeks bowled = the highest week number
 // logged in those sessions (a makeup carries the week it makes up); a season
 // with no week numbers falls back to the number of league/makeup sessions.
+// A week bowled AHEAD of its own date (a pre-bowl) counts as one week and no
+// more: "highest week" alone read a pre-bowled week 12 in week 5 as 12 weeks done
+// (A5-2). Ahead = its number is past the calendar week of the night's date.
 // Weeks Marcus missed (absent, scored at average) aren't in the app, so the
 // average here is the app's own average over the games it knows about.
 // ---------------------------------------------------------------------------
@@ -51,6 +55,8 @@ const isLeagueNight = (s: Session): boolean => s.type === 'league' || s.type ===
  *   only league + makeup are counted here)
  * @param goal settings.targetAverage
  * @param weeks the season's length in league weeks (Season.weeks)
+ * @param seasonStart the season's first day; without it pre-bowls can't be told
+ *   apart and the highest week is used as it is
  * @param finished true for a season that is over (not the current one): its
  *   number is final even if fewer weeks were logged than its length
  */
@@ -60,13 +66,19 @@ export function computeGoalPath(
   weeks: number | null | undefined,
   gamesPerWeek: number = LEAGUE_GAMES_PER_WEEK,
   finished: boolean = false,
+  seasonStart?: string | null,
 ): GoalPath {
   const league = seasonSessions.filter(isLeagueNight);
   let pins = 0;
   let games = 0;
   let maxWeek = 0;
+  const ahead = new Set<number>();
   for (const s of league) {
-    if (typeof s.week === 'number' && Number.isFinite(s.week) && s.week > maxWeek) maxWeek = s.week;
+    if (typeof s.week === 'number' && Number.isFinite(s.week) && s.week > 0) {
+      const night = seasonStart ? parseISODateOrNull(s.date) : null;
+      if (night && s.week > calcWeek(night, seasonStart)) ahead.add(s.week);
+      else if (s.week > maxWeek) maxWeek = s.week;
+    }
     for (const g of s.games ?? []) {
       if (g && typeof g.score === 'number' && Number.isFinite(g.score)) {
         pins += g.score;
@@ -74,7 +86,9 @@ export function computeGoalPath(
       }
     }
   }
-  const weeksBowled = maxWeek > 0 ? maxWeek : league.length;
+  // A pre-bowled week the season has since reached is inside maxWeek already.
+  const aheadStill = [...ahead].filter((w) => w > maxWeek).length;
+  const weeksBowled = maxWeek + aheadStill > 0 ? maxWeek + aheadStill : league.length;
   const currentAvg = games > 0 ? pins / games : null;
 
   const target: number | null =
