@@ -73,7 +73,17 @@ import {
   firstUnscoredGame,
 } from '@/src/v2/liveGame';
 import type { ThrowEntry, Ball, DraftData, Settings, Session, LaneCondition, DrillCounts, DrillTarget } from '@/src/types';
-import { getSeasons, seasonForDate } from '@/src/seasons';
+import { formatDayDate, toISODate, weekFor } from '@/src/dates';
+import {
+  CONDITION_SEGMENTS,
+  MADE_CUT_SEGMENTS,
+  SESSION_TYPE_SEGMENTS,
+  cleanScore,
+  pickerBalls,
+  type MadeCut,
+  type SessionType,
+} from '@/src/sessionForm';
+import StrengthDots from '@/components/v2/StrengthDots';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -83,43 +93,6 @@ import { getSeasons, seasonForDate } from '@/src/seasons';
 // past midnight never moves an empty form (e.g. while Game 1's FRAME_RESULT is
 // still on its way back) to the next day. A week in memory clears it easily.
 const STALE_MS = 12 * 60 * 60 * 1000;
-
-const DEFAULT_SEASON_START = '2025-09-06';
-
-function calcWeek(d: Date, seasonStartISO?: string | null): number {
-  const start = new Date((seasonStartISO ?? DEFAULT_SEASON_START) + 'T00:00:00');
-  const diff = d.getTime() - start.getTime();
-  if (diff < 0) return 1;
-  return Math.floor(diff / (7 * 24 * 60 * 60 * 1000)) + 1;
-}
-
-// Week auto-suggest (Nov 11 fix): count from the start of the SEASON the date
-// falls in (Phase 24 season model), not the legacy settings.seasonStart -- which
-// was never moved past 2025 and suggested "Week 62" in Nov 2026. Falls back to
-// the legacy start only for a date before every season. Suggestion only: the
-// Week field stays editable and nothing is stored until Submit.
-function weekFor(d: Date, settings: Settings | null): number {
-  const seasons = getSeasons(settings);
-  const id = seasonForDate(formatDateISO(d), seasons);
-  const season = id ? seasons.find((s) => s.id === id) : undefined;
-  return calcWeek(d, season?.start ?? settings?.seasonStart ?? null);
-}
-
-function formatDate(d: Date): string {
-  return d.toLocaleDateString('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
-function formatDateISO(d: Date): string {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
 
 function makeGame(): Game {
   return { id: String(Date.now() + Math.random()), score: '', ball: '', notes: '' };
@@ -176,8 +149,6 @@ function draftHasGameContent(d: Pick<DraftData, 'games' | 'sessionNotes' | 'dril
 // Types
 // ---------------------------------------------------------------------------
 
-type SessionType = 'league' | 'makeup' | 'tournament' | 'practice';
-type MadeCut = 'Yes' | 'No' | 'N/A';
 type Game = {
   id: string; score: string; ball: string; notes: string; frames?: ThrowEntry[]; calculatedScore?: number;
   // Phase 31B (optional form strings)
@@ -185,33 +156,12 @@ type Game = {
 };
 type GameField = 'score' | 'ball' | 'notes' | 'speed' | 'feet' | 'target' | 'switchFrame' | 'switchBall';
 
-const CONDITION_SEGMENTS = [
-  { key: '', label: '—' },
-  { key: 'fresh', label: 'Fresh' },
-  { key: 'broken', label: 'Broken' },
-  { key: 'pattern', label: 'Pattern' },
-] as const satisfies readonly { key: LaneCondition | ''; label: string }[];
-
 const DRILL_SEGMENTS = [
   { key: 'tenPin', label: '10 pin' },
   { key: 'sevenPin', label: '7 pin' },
   { key: 'single', label: 'Single' },
   { key: 'multi', label: 'Multi' },
 ] as const satisfies readonly { key: DrillTarget; label: string }[];
-
-// ---------------------------------------------------------------------------
-// Sub-components
-// ---------------------------------------------------------------------------
-
-function StrengthDots({ strength }: { strength: number }) {
-  return (
-    <View style={styles.dotsRow}>
-      {[1, 2, 3, 4, 5].map((i) => (
-        <View key={i} style={[styles.dot, i <= strength ? styles.dotFilled : styles.dotEmpty]} />
-      ))}
-    </View>
-  );
-}
 
 type GameRowProps = {
   game: Game;
@@ -255,9 +205,7 @@ function GameRow({ game, index, onChange, onPickBall, onPickSwitchBall, history,
           style={styles.scoreInput}
           value={game.score}
           onChangeText={(v) => {
-            const digits = v.replace(/[^0-9]/g, '');
-            if (digits === '') { onChange('score', ''); return; }
-            onChange('score', String(Math.min(300, parseInt(digits, 10))));
+            onChange('score', cleanScore(v));
           }}
           onEndEditing={handleScoreEndEditing}
           keyboardType="number-pad"
@@ -322,21 +270,8 @@ function GameRow({ game, index, onChange, onPickBall, onPickSwitchBall, history,
   );
 }
 
-const SESSION_TYPE_SEGMENTS = [
-  { key: 'league', label: 'League' },
-  { key: 'makeup', label: 'Makeup' },
-  { key: 'tournament', label: 'Tourney' },
-  { key: 'practice', label: 'Practice' },
-] as const satisfies readonly { key: SessionType; label: string }[];
-
 /** v2.1 P2: the Resume card starts this far below its resting place. */
 const RESUME_SHEET_START = 420;
-
-const MADE_CUT_SEGMENTS = [
-  { key: 'Yes', label: 'Yes' },
-  { key: 'No', label: 'No' },
-  { key: 'N/A', label: 'N/A' },
-] as const satisfies readonly { key: MadeCut; label: string }[];
 
 // ---------------------------------------------------------------------------
 // Main screen
@@ -433,7 +368,7 @@ export default function LogPage() {
       defaultHouseRef.current = lastHouse(saved);
       setHouse(defaultHouseRef.current);
       if (balls) {
-        setAvailableBalls(balls.filter((b) => b.active).sort((a, b) => a.strength - b.strength));
+        setAvailableBalls(pickerBalls(balls));
       }
       if (draft) {
         setPendingDraft(draft);
@@ -510,7 +445,7 @@ export default function LogPage() {
     const f = liveFormRef.current;
     if (!initialized.current || f.blocked || f.hasContent || dateUserSetRef.current) return;
     const now = new Date();
-    if (formatDateISO(f.date) === formatDateISO(now)) {
+    if (toISODate(f.date) === toISODate(now)) {
       // Confirmed current: the 12h floor counts from the LAST time the date
       // was seen to be today, so a night that crosses midnight stays put.
       dateSetAtRef.current = now.getTime();
@@ -558,7 +493,7 @@ export default function LogPage() {
     if (justClosed) {
       let active = true;
       readBalls().then(b => {
-        if (active && b) setAvailableBalls(b.filter(ball => ball.active).sort((a, b) => a.strength - b.strength));
+        if (active && b) setAvailableBalls(pickerBalls(b));
       });
       void refreshFormDate();
       return () => { active = false; };
@@ -720,7 +655,7 @@ export default function LogPage() {
     ballPickerFieldRef.current = field;
     setBallPickerForGameId(gameId);
     readBalls().then(b => {
-      if (b) setAvailableBalls(b.filter(ball => ball.active).sort((a, b) => a.strength - b.strength));
+      if (b) setAvailableBalls(pickerBalls(b));
     });
     setBallPickerOpen(true);
   };
@@ -922,7 +857,7 @@ export default function LogPage() {
     const session = {
       id: (submitIdRef.current ??= Date.now()),
       type: sessionType,
-      date: formatDateISO(date),
+      date: toISODate(date),
       week: (sessionType === 'league' || sessionType === 'makeup')
         ? parseInt(week, 10) || null
         : null,
@@ -1155,7 +1090,7 @@ export default function LogPage() {
               }}
             >
               <Text style={styles.fieldLabel}>Date</Text>
-              <Text style={styles.fieldValueTeal}>{formatDate(date)}</Text>
+              <Text style={styles.fieldValueTeal}>{formatDayDate(date)}</Text>
             </TouchableOpacity>
             {showDatePicker && (
               <>
@@ -1758,10 +1693,6 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   ballPickerName: { flex: 1, fontSize: 15, color: '#FFFFFF' },
-  dotsRow: { flexDirection: 'row', gap: 4 },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  dotFilled: { backgroundColor: '#00CEC9' },
-  dotEmpty: { backgroundColor: '#38383A' },
 
   // Manage Balls footer in ball picker
   manageBallsRow: {

@@ -165,6 +165,36 @@ check(!Number.isNaN(Date.parse(await B.lastBackupAt())), 'last backup time comes
 store.clear();
 eq((await B.restoreForFirstLaunch()).restored, 2, 'first launch restores from the file');
 
+// S19: first launch, the other cases
+const asFile = (ids) => ({ text: JSON.stringify({ version: 1, sessions: ids.map((i) => session(i)), balls: [], settings: {}, reference: {} }) });
+const phone = async () => (await S.readSessionsResult()).value.map((x) => x.id);
+store.clear(); files.clear();
+eq(await B.restoreForFirstLaunch(), { restored: 0, failed: false }, 'first launch with no file at all: the caller seeds');
+files.set('/doc/Backups/mBowl-kept-2026-01-01-000000-n1.json', { ...asFile([71]), mtime: 10 });
+files.set('/doc/Backups/mBowl-daily-2026-01-02-000000-n2.json', { ...asFile([72, 73]), mtime: 20 });
+eq((await B.restoreForFirstLaunch()).restored, 2, 'no main file: the newest copy in Backups/ wins');
+eq(await phone(), [72, 73], 'its sessions are on the phone');
+eq(JSON.parse(store.get(S.KEYS.SESSIONS_BACKUP)).length, 2, 'the shadow is written too');
+store.clear();
+files.set(MAIN, { text: '{cut off', mtime: 99 });
+eq((await B.restoreForFirstLaunch()).restored, 2, 'a broken main file is skipped, not trusted');
+store.clear();
+files.set(MAIN, { ...asFile([]), mtime: 99 });
+eq((await B.restoreForFirstLaunch()).restored, 2, 'a main file with no sessions is skipped');
+store.clear();
+store.set(S.KEYS.SESSIONS_BACKUP, JSON.stringify([session(80)]));
+eq(await B.restoreForFirstLaunch(), { restored: 0, failed: false }, 'a good shadow is left for launch recovery');
+
+// S19: after a failed write, what the app reads must be what is on disk
+store.clear();
+await S.writeSessions([session(1)]);
+const onDisk = await S.readSessions();
+store.set(S.KEYS.SESSIONS, JSON.stringify([session(1), session(2)])); // AsyncStorage 2.2.0 caches the value whose file write failed
+eq((await phone()).length, 2, 'the unsaved value is what a read sees');
+await S.revertSessionsCache(onDisk);
+eq(await phone(), [1], 'revertSessionsCache puts the saved sessions back');
+eq(JSON.parse(store.get(S.KEYS.SESSIONS)).length, 1, 'and nothing else was written');
+
 // --- coalescer ---
 let runs = 0;
 const c = createCoalescer(async () => { runs++; await wait(10); throw new Error('x'); }, 20);

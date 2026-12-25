@@ -8,7 +8,9 @@
 import { spawnSync } from 'node:child_process';
 
 function run(cmd, args, opts = {}) {
-  return spawnSync(cmd, args, { encoding: 'utf8', shell: process.platform === 'win32', ...opts });
+  // No shell (A8-9): with one, Windows split "C:\Program Files\nodejs" and the
+  // update message at every space. Only npx needs it there (it is npx.cmd).
+  return spawnSync(cmd, args, { encoding: 'utf8', ...opts });
 }
 function git(...args) {
   return (run('git', args).stdout ?? '').trim();
@@ -31,7 +33,12 @@ if (checks.status !== 0) stop('checks failed. Nothing was shipped.');
 
 const message = git('log', '-1', '--pretty=%s');
 console.log(`\n▶ eas update --branch production --message "${message}"`);
-const eas = run('npx', ['eas-cli', 'update', '--branch', 'production', '--message', message, '--non-interactive'], {
+const win = process.platform === 'win32';
+// Through the Windows shell the message must be one quoted word with nothing
+// cmd would act on (quotes, %, >, &).
+const quoted = win ? `"${message.replace(/[^\w .,:;()+/#-]/g, '')}"` : message;
+const eas = run('npx', ['eas-cli@28.5.0', 'update', '--branch', 'production', '--message', quoted, '--non-interactive'], {
   stdio: 'inherit',
+  shell: win,
 });
 process.exit(eas.status ?? 1);

@@ -34,12 +34,14 @@ Step-by-step guide to rebuild the mBowl IPA on Mac and sideload it via iloader o
 
 ## Clone and Install
 
-Repo is private — authenticate via GitHub CLI (`gh auth login`) or HTTPS with a personal access token when prompted.
+Sign in first with GitHub CLI (`gh auth login`), so this also works once the repo is private. Build from `master`.
+
+**Every build bumps `expo.version` in `app.json`** (and `ios.buildNumber`), then runs `npm run native-baseline`, all in one commit. Updates only reach builds with the same version, and `npm run check` uses the baseline to stop an update that doesn't match the app on the phone.
 
 ```
 git clone https://github.com/Pipsqueak315/mBowl.git
 cd mBowl
-npm install
+npm ci
 ```
 
 ---
@@ -153,11 +155,22 @@ Choose any of these methods:
 6. On iPhone: Settings → General → VPN & Device Management → trust Apple ID if prompted
 7. Open mBowl from the home screen — verify it loads and data is correct
 
+### Fresh install (new phone, or the app was deleted)
+
+Installing over the existing app keeps its data; this is only for a phone without it. The first launch runs the code inside the `.ipa`, which can be older than the latest update, and the 2.0.0 one **overwrites a backup file it finds in its folder**. So, in this order:
+
+1. Before anything else, keep an exported backup somewhere off the phone (iCloud Drive).
+2. Install, open mBowl once, and wait about 30 seconds so it downloads the latest update.
+3. Swipe it closed and reopen it, twice. Settings shows the version and update at the bottom.
+4. **Then** Settings → Restore from File… and pick the backup.
+
+Never copy a backup into the mBowl folder before the first launch.
+
 ---
 
 ## Cert Refresh (every 6–7 days)
 
-The free Apple ID cert that signs the app expires every 7 days. The in-app notification fires at day 6 as a reminder.
+The free Apple ID cert that signs the app expires every 7 days. The in-app notification comes about a day before the cert runs out, as a reminder.
 
 **Refresh via iloader (PC):**
 1. Plug iPhone into PC via USB
@@ -184,4 +197,4 @@ If LocalDevVPN shows a StosVPN error, use the iloader PC method instead.
 | AirDrop sends IPA as app install instead of file | Use iCloud Drive → Documents transfer instead |
 | "AFC unable to manage files" error in SideStore | Pairing file issue — in iloader, use "Manage Pairing File" → place pairing file next to SideStore |
 | StosVPN error when refreshing SideStore cert | Use iloader from PC to refresh instead of SideStore on iPhone |
-| mBowl data missing after reinstall | JSON backup is at On My iPhone → mBowl → mBowl-backup.json in Files app — import manually or wait for iCloud sync |
+| mBowl data missing after reinstall | Follow "Fresh install" above: open and reopen the app first, then Settings → Restore from File…. Older copies are in On My iPhone → mBowl → Backups (there is no iCloud sync) |

@@ -20,7 +20,7 @@ Four tabs, one focused purpose.
 
 **History** — Every session in a card list, color-coded against average, filterable by session type. Swipe left to edit or delete. Full edit modal pre-populated with all session fields.
 
-**Reference** — Five sub-tabs of personalized coaching content: position table, switch guide and ball arsenal with lane reads, pocket diagnostics overlaid with your real leave data, mental game framework with shot clock and pre-shot cues, and a lane pattern library with recommended lines.
+**Reference** — Three sub-tabs of personalized coaching content: signals (what the ball did, and which ball or move answers it), pocket diagnostics overlaid with your real leave data, and a mental game framework with shot clock and pre-shot cues.
 
 ---
 
@@ -30,17 +30,16 @@ Four tabs, one focused purpose.
 - Leave diagnostics — frequency counts and conversion rates for every leave type, including splits and combinations
 - Ball arsenal management — track your full lineup by strength, assign a ball to every game
 - Pocket diagnostics with personal data — your real miss rates and frequencies overlaid on reference cues
-- Lane pattern library with entry angles, breakpoints, and suggested lines
 - Mental game framework — shot clock, five editable pre-shot cues, release and speed reference card
 - Draft auto-save with resume or discard on reopen
 - Auto-export JSON backup to Files app on every meaningful data change
-- SideStore cert expiry reminder — local notification at day 6 so the app never goes dark
+- Cert expiry reminder — a local notification about a day before the app would stop opening
 
 ---
 
 ## Tech Stack
 
-- React Native via Expo (SDK 54, Expo Router 6)
+- React Native via Expo (SDK 58, Expo Router 58)
 - TypeScript throughout — zero tsc errors
 - AsyncStorage for all persistence
 - react-native-reanimated for spring animations
@@ -59,20 +58,21 @@ Designed to feel indistinguishable from a first-party iPhone app: horizontal nav
 
 ## Not on the App Store
 
-This is a personal tool built for one bowler. It's deployed as a standalone IPA sideloaded via SideStore using a free Apple ID. See [REBUILD.md](REBUILD.md) for the exact Mac build and PC sideload process.
+This is a personal tool built for one bowler. It's deployed as a standalone IPA sideloaded with iloader using a free Apple ID. See [REBUILD.md](REBUILD.md) for the exact Mac build and PC sideload process.
 
 ---
 
 ## Development
 
-Built with [Claude Code](https://claude.ai/claude-code) and Claude.ai across 18 development phases from spec to sideloaded production app.
+Built with [Claude Code](https://claude.ai/claude-code) and Claude.ai from spec to sideloaded production app.
 
 Full locked spec: [mBowl-SPEC.md](mBowl-SPEC.md)
-Build history and architecture notes: [mBowl-SessionBrief-REV16.md](mBowl-SessionBrief-REV16.md)
+Working rules and architecture notes: [CLAUDE.md](CLAUDE.md)
 
 ```bash
-npm install
+npm ci
+npm run check
 npx expo start
 ```
 
-Preview on iPhone via Expo Go, or push an OTA update via `eas update --branch preview`.
+Updates go to the phone through the **OTA** workflow on GitHub (manual, from `master`, checks first). Never by running `eas update` by hand.

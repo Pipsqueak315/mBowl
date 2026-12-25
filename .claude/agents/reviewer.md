@@ -17,6 +17,10 @@ Check, in order:
    - Any write based on a read uses `readSessionsResult()` / `readBallsResult()`
      and never acts on `[]` alone. Only `missing` may be seeded over.
    - No raw `'mbowl_…'` strings outside `src/storage.ts`; all keys via `KEYS.X`.
+   - Nothing changes an object that came from a `readX()` / `readXResult()`:
+     storage hands every caller the SAME object while the data is unchanged, so
+     a `.sort()`, `.push()` or field write on it corrupts what other screens
+     see. Copy first (`[...list]`, `{ ...item }`).
    - Nothing new is persisted that should be derived at read time (`isSplit`,
      season membership, advanced stats).
    - `restoreBackup` still shape-checks every value before writing anything.

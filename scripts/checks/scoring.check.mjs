@@ -46,4 +46,68 @@ eq(G.framesKey(plain), G.framesKey(plain.map((x) => ({ ...x, pinsStanding: [], t
 eq(G.dropTagIfNoFirstBall({ ...f(), missTag: 'yank' }).missTag, undefined, 'miss tag goes with its ball');
 eq(G.firstIncompleteFrame(G.throwEntriesToFrameData([{ throws: ['X'] }, { throws: ['7'] }])), 1, 'cursor lands on the open frame');
 
+// --- S19: the frame round trip (saved game -> Log Frames -> saved game) ---
+const stored = [
+  { throws: ['9', '/'], note: 'light', throwNotes: { 0: 'late' }, pinsStanding: [pins(10), pins()], missTag: 'yank' },
+  { throws: ['X'], note: null, throwNotes: {}, pinsStanding: null },
+  { throws: ['7'], missTag: 'nonsense' },
+];
+const live = G.throwEntriesToFrameData(stored);
+eq(live.length, 10, 'always ten frames');
+eq(live[0], stored[0], 'throws, notes, pins and the miss tag all survive');
+eq([live[1].note, live[1].pinsStanding], ['', undefined], 'nulls become blanks');
+eq(live[2].missTag, undefined, 'an unknown tag is dropped');
+eq(live[9].throws, [], 'missing frames have no throws');
+eq(G.throwEntriesToFrameData(Array.from({ length: 12 }, () => ({ throws: ['X'] }))).length, 10, 'never more than ten');
+
+// Keypad chips in frames 1-9
+const keys = (...first) => [...G.getAvailableChips(game(f(...first)), 0)].sort().join('');
+eq(keys(), ['X', '—', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].sort().join(''), 'first ball: everything');
+eq(keys('7'), ['/', '—', '0', '1', '2'].sort().join(''), 'after a 7: spare or up to 2');
+eq(keys('—'), ['/', '—', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].sort().join(''), 'after a gutter: spare or up to 9');
+
+eq(G.synthFromNotation('X').filter(Boolean).length, 0, 'a strike leaves nothing');
+eq([G.synthFromNotation('—'), G.synthFromNotation('0')].map((p) => p.filter(Boolean).length), [10, 10], 'a miss leaves everything');
+eq(G.synthFromNotation('7').filter(Boolean).length, 3, 'a 7 leaves three');
+
+// Pins -> notation
+eq(G.computeNotation(pins()), 'X', 'all down on the first ball');
+eq(G.computeNotation(pins(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)), '—', 'nothing down');
+eq(G.computeNotation(pins(7, 10)), '8', 'two left = 8');
+eq(G.computeNotation(pins(), pins(7, 10)), '/', 'cleared the leave');
+eq(G.computeNotation(pins(7), pins(7, 10)), '1', 'one of two');
+eq(G.computeNotation(pins(7, 10), pins(7, 10)), '—', 'missed both');
+
+// Whole games through the pin deck (deck props -> pins tapped -> notation ->
+// score), against a scorer that only counts pins. 3,000 games, fixed seed.
+let seed = 20261224;
+const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+let bad = 0;
+for (let n = 0; n < 3000; n++) {
+  const frames = game();
+  const balls = []; // pins per ball
+  const starts = []; // index of each frame's first ball
+  for (let i = 0; i < 10; i++) {
+    starts.push(balls.length);
+    for (let deckNow = G.getPinDeckProps(frames, i); deckNow; deckNow = G.getPinDeckProps(frames, i)) {
+      const mode = rnd();
+      const after = deckNow.availablePins.map((up) => up && (mode < 0.35 ? false : mode < 0.45 ? true : rnd() < 0.3));
+      balls.push(deckNow.availablePins.filter(Boolean).length - after.filter(Boolean).length);
+      const t = G.computeNotation(after, deckNow.prevPinsStanding);
+      if (!G.getAvailableChips(frames, i).has(t)) bad++; // Pins and Quick must allow the same balls
+      frames[i] = { ...frames[i], throws: [...frames[i].throws, t], pinsStanding: [...(frames[i].pinsStanding ?? []), after] };
+    }
+  }
+  let want = 0;
+  for (let i = 0; i < 10; i++) {
+    const b = starts[i];
+    if (i === 9) want += balls.slice(b).reduce((x, y) => x + y, 0);
+    else if (balls[b] === 10) want += 10 + balls[b + 1] + balls[b + 2];
+    else if (balls[b] + balls[b + 1] === 10) want += 10 + balls[b + 2];
+    else want += balls[b] + balls[b + 1];
+  }
+  if (G.calculateScores(frames)[9] !== want || G.calculateMaxScore(frames) !== want) bad++;
+}
+eq(bad, 0, '3,000 whole games through the pin deck score the same as counting pins');
+
 done('scoring');

@@ -261,6 +261,31 @@ export function getPinDeckProps(
   return { availablePins: ALL_UP, isFirstThrow: true, prevPinsStanding: null };
 }
 
+// Throw notation from pins (v2.1 A10-8: moved from components/PinDeck.tsx
+// unchanged, so the checks can play whole games through the pin deck).
+// pinsStanding: boolean[10] — true = pin still standing after this throw.
+// prevPinsStanding: the state after the prior throw; null / undefined = this is
+// the first ball at a full rack.
+export function computeNotation(
+  pinsStanding: boolean[],
+  prevPinsStanding?: boolean[] | null,
+): string {
+  if (!prevPinsStanding) {
+    // First throw of a ball — all 10 pins in play
+    const knocked = pinsStanding.filter(s => !s).length;
+    if (knocked === 10) return 'X';
+    if (knocked === 0) return '—';
+    return String(knocked);
+  }
+
+  // Subsequent throw — only pins that were standing before count
+  const prevCount = prevPinsStanding.filter(s => s).length;
+  const knocked = prevPinsStanding.filter((s, i) => s && !pinsStanding[i]).length;
+  if (knocked === 0) return '—';
+  if (knocked === prevCount) return '/';
+  return String(knocked);
+}
+
 // N24 (Phase 31A): the dirty check compares frames in a normal form, so
 // adding then deleting a Pins throw (pinsStanding undefined -> [] ) or typing
 // then clearing a note reads as "unchanged" -- no spurious Discard prompt.

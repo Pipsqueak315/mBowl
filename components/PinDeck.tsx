@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { PIN_ROWS } from '@/src/pinLayout';
+import { computeNotation } from '@/src/scoring';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { haptic } from '@/src/haptics';
 import ScalePressable from '@/components/ScalePressable';
@@ -19,34 +20,6 @@ import ScalePressable from '@/components/ScalePressable';
 // ---------------------------------------------------------------------------
 
 // PIN_ROWS lives in src/pinLayout.ts (N9).
-
-// ---------------------------------------------------------------------------
-// Throw notation computation (exported for use in log-frames when wired)
-//
-// pinsStanding: boolean[10] — true = pin still standing after this throw
-// prevPinsStanding: boolean[10] | null/undefined — state after the prior throw
-//   (null/undefined = this IS the first throw of the ball)
-// ---------------------------------------------------------------------------
-
-export function computeNotation(
-  pinsStanding: boolean[],
-  prevPinsStanding?: boolean[] | null,
-): string {
-  if (!prevPinsStanding) {
-    // First throw of a ball — all 10 pins in play
-    const knocked = pinsStanding.filter(s => !s).length;
-    if (knocked === 10) return 'X';
-    if (knocked === 0) return '—';
-    return String(knocked);
-  }
-
-  // Subsequent throw — only pins that were standing before count
-  const prevCount = prevPinsStanding.filter(s => s).length;
-  const knocked = prevPinsStanding.filter((s, i) => s && !pinsStanding[i]).length;
-  if (knocked === 0) return '—';
-  if (knocked === prevCount) return '/';
-  return String(knocked);
-}
 
 // ---------------------------------------------------------------------------
 // Props

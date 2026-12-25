@@ -22,6 +22,15 @@ eq(ranges[ranges.length - 1].end, null, 'latest season is open-ended');
 for (const r of ranges) {
   eq(seasonForDate(r.start, seasons), r.id, `${r.start} (a start date) → ${r.id}`);
 }
+// S19: the last day of a season belongs to it (an off-by-one here moves a
+// league night into the wrong season), in the filter as well as the lookup.
+for (const r of ranges.slice(0, -1)) {
+  eq(seasonForDate(r.end, seasons), r.id, `${r.end} (a last day) → ${r.id}`);
+  const edge = [{ id: 'a', type: 'league', date: r.start, games: [] }, { id: 'z', type: 'league', date: r.end, games: [] }];
+  eq(filterSessions(edge, r.id, seasons, 'all').length, 2, `${r.id}: the filter keeps its first and last day`);
+}
+eq(filterSessions([{ id: 1, type: 'league', date: ranges[1].start, games: [] }], ranges[0].id, seasons, 'all'), [], 'the next season\'s first day is not in this one');
+eq(currentSeason(seasons, ranges[0].end)?.id, ranges[0].id, 'on its last day a season is still the current one');
 const first = ranges[0];
 eq(seasonForDate('2000-01-01', seasons), null, 'a date before the first season → null');
 eq(currentSeason(seasons, '2099-01-01')?.id, ranges[ranges.length - 1].id, 'far future → latest season');

@@ -22,8 +22,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { computeLeaveStats } from '../src/leaveUtils.js';
-import { calcMetrics, calcAdvancedStats } from '../src/stats.ts';
+import { calcMetrics, calcAdvancedStats, computeSeasonMetrics } from '../src/stats.ts';
 import { DEFAULT_SEASONS, resolveSeasonRanges, seasonForDate } from '../src/seasons.ts';
 import { SEED_SESSIONS } from '../src/seeds.js';
 
@@ -75,27 +74,15 @@ function addDaysISO(iso, days) {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
-// --- Aggregate (mirror stats.tsx computeSeasonMetrics) ----------------------
+// --- Aggregate: the real computeSeasonMetrics (S19: this used to be a copy),
+// plus the few numbers only this harness prints.
 function seasonMetrics(subset) {
   const m = calcMetrics(subset);
-  const adv = calcAdvancedStats(subset);
-  const leaves = computeLeaveStats(subset);
-  const totalGames = subset.reduce((n, s) => n + s.games.filter(g => g.score != null).length, 0);
   return {
-    avg: m ? m.avg : null,
+    ...computeSeasonMetrics(subset),
     highGame: m ? m.highGame : null,
     highSeries: m ? m.highSeries : null,
-    firstBallAvg: adv.firstBallAvg,
-    strikePct: m?.frameStats ? m.frameStats.strikeRate : null,
-    doublesPct: adv.doublesPct,
-    cleanPct: adv.gamesWithFrames > 0 ? (adv.cleanGames / adv.gamesWithFrames) * 100 : null,
-    sparePct: m?.frameStats ? m.frameStats.spareRate : null,
-    makeablePct: leaves.makeableSparePct,
-    opensPerGame: m?.frameStats ? m.frameStats.opensPerGame : null,
-    bounceBackPct: adv.bounceBackPct,
-    cleanGames: adv.cleanGames,
-    gamesWithFrames: adv.gamesWithFrames,
-    totalGames,
+    cleanGames: calcAdvancedStats(subset).cleanGames,
     sessionCount: subset.length,
   };
 }

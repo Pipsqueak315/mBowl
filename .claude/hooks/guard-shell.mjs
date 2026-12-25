@@ -21,7 +21,7 @@ function block(msg) {
   process.exit(2);
 }
 
-if (/\beas(-cli)?\s+update\b/.test(command)) {
+if (/\beas(-cli)?(@\S+)?\s+update\b/.test(command)) {
   block('do not run `eas update` directly. Ship with `npm run ship:ota` (runs npm run check first) or the ota.yml workflow on GitHub.');
 }
 

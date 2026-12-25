@@ -19,14 +19,18 @@ import { readBalls } from '@/src/storage';
 import type { ThrowEntry, GameEntry, Ball, Session, LaneCondition } from '@/src/types';
 import GameExtrasFields from '@/components/GameExtrasFields';
 import SegmentedControl from '@/components/v2/SegmentedControl';
+import {
+  CONDITION_SEGMENTS,
+  MADE_CUT_SEGMENTS,
+  SESSION_TYPE_SEGMENTS,
+  cleanScore,
+  pickerBalls,
+  type MadeCut,
+  type SessionType,
+} from '@/src/sessionForm';
+import { formatDayDate, parseISODate, toISODate } from '@/src/dates';
+import StrengthDots from '@/components/v2/StrengthDots';
 import { gameExtrasFromForm, gameExtrasToForm, gameExtrasInvalid, isCondition, DEFAULT_HOUSE, drillShots, normalizeDrill } from '@/src/extras';
-
-const CONDITION_SEGMENTS = [
-  { key: '', label: '—' },
-  { key: 'fresh', label: 'Fresh' },
-  { key: 'broken', label: 'Broken' },
-  { key: 'pattern', label: 'Pattern' },
-] as const satisfies readonly { key: LaneCondition | ''; label: string }[];
 
 // Phase 31B: the per-game extras are rebuilt from the form, so an old copy of
 // any of them never rides along after Marcus clears it.
@@ -51,67 +55,6 @@ type EditGame = {
   switchFrame: string;
   switchBall: string;
 };
-type SessionType = EditableSession['type'];
-type MadeCut = 'Yes' | 'No' | 'N/A';
-
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-// v2.1 P5: the same segmented controls (and labels) as the Log form -- the
-// old teal pills here were ~32pt tall, under the 44pt rule.
-const SESSION_TYPES = [
-  { key: 'league', label: 'League' },
-  { key: 'makeup', label: 'Makeup' },
-  { key: 'tournament', label: 'Tourney' },
-  { key: 'practice', label: 'Practice' },
-] as const satisfies readonly { key: SessionType; label: string }[];
-
-const MADE_CUT_SEGMENTS = [
-  { key: 'Yes', label: 'Yes' },
-  { key: 'No', label: 'No' },
-  { key: 'N/A', label: 'N/A' },
-] as const satisfies readonly { key: MadeCut; label: string }[];
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function toISODate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-function formatDateDisplay(iso: string): string {
-  const d = new Date(iso + 'T12:00:00');
-  return d.toLocaleDateString('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
-function parseDate(iso: string): Date {
-  return new Date(iso + 'T12:00:00');
-}
-
-// ---------------------------------------------------------------------------
-// Sub-components
-// ---------------------------------------------------------------------------
-
-function StrengthDots({ strength }: { strength: number }) {
-  return (
-    <View style={styles.dotsRow}>
-      {[1, 2, 3, 4, 5].map(i => (
-        <View key={i} style={[styles.dot, i <= strength ? styles.dotFilled : styles.dotEmpty]} />
-      ))}
-    </View>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Main export
 // ---------------------------------------------------------------------------
@@ -194,7 +137,7 @@ export default function EditSessionModal({
     setHouse(session.house ?? '');
     setCondition(isCondition(session.condition) ? session.condition : null);
     readBalls().then(b => {
-      if (active) setAvailableBalls(b.filter(ball => ball.active).sort((a, b) => a.strength - b.strength));
+      if (active) setAvailableBalls(pickerBalls(b));
     });
     return () => { active = false; };
   }, [session, visible]);
@@ -376,7 +319,7 @@ export default function EditSessionModal({
             {/* Session type */}
             <View style={styles.typeBar}>
               <SegmentedControl
-                segments={SESSION_TYPES}
+                segments={SESSION_TYPE_SEGMENTS}
                 value={sessionType}
                 onChange={(k) => {
                   setSessionType(k);
@@ -397,7 +340,7 @@ export default function EditSessionModal({
                 }}
               >
                 <Text style={styles.fieldLabel}>Date</Text>
-                <Text style={styles.fieldValueTeal}>{formatDateDisplay(dateStr)}</Text>
+                <Text style={styles.fieldValueTeal}>{formatDayDate(parseISODate(dateStr))}</Text>
               </TouchableOpacity>
               {showDatePicker && (
                 <>
@@ -408,7 +351,7 @@ export default function EditSessionModal({
                     <Text style={styles.pickerDoneText}>Done</Text>
                   </TouchableOpacity>
                   <DateTimePicker
-                    value={parseDate(dateStr)}
+                    value={parseISODate(dateStr)}
                     mode="date"
                     display="spinner"
                     onChange={(_e, d) => {
@@ -600,9 +543,7 @@ export default function EditSessionModal({
                     style={styles.scoreInput}
                     value={g.score}
                     onChangeText={v => {
-                      const digits = v.replace(/[^0-9]/g, '');
-                      const val =
-                        digits === '' ? '' : String(Math.min(300, parseInt(digits, 10)));
+                      const val = cleanScore(v);
                       setGames(prev =>
                         prev.map((gm, idx) => (idx === i ? { ...gm, score: val } : gm))
                       );
@@ -949,10 +890,4 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 40,
   },
-
-  // Strength dots (read-only display in ball picker)
-  dotsRow: { flexDirection: 'row', gap: 4 },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  dotFilled: { backgroundColor: '#00CEC9' },
-  dotEmpty: { backgroundColor: '#38383A' },
 });

@@ -1,6 +1,7 @@
 // Static project-rule checks (Phase 26A.2). Cheap greps that enforce rules
 // from CLAUDE.md that are easy to break and hard to spot in review.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { check, done } from './lib.mjs';
@@ -62,5 +63,16 @@ check(appJson.expo?.ios?.bundleIdentifier === 'com.marcus.mbowl', 'bundle id is 
 // 7. The real backup never gets committed (gitignore still covers it).
 const gi = readFileSync(join(ROOT, '.gitignore'), 'utf8');
 check(gi.includes('mBowl-backup.json') && gi.includes('docs/phase24-data.json'), 'real-data files are gitignored');
+// ...and nothing that looks like an export is tracked, whatever it is called
+// (A8-8). Outside a git checkout there is nothing to ask.
+const REAL_DATA = /(^|\/)(Backups\/|mBowl-[^/]*\.(json|csv)$|phase24-data\.json$)/i;
+const ls = spawnSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' });
+if (ls.status === 0) {
+  const tracked = ls.stdout.split('\n').filter(p => REAL_DATA.test(p));
+  check(tracked.length === 0, 'no real-data file is committed', tracked.join(', '));
+}
+for (const name of ['mBowl-backup (1).json', 'mBowl-kept-2026-12-24-210900-n50.json', 'mBowl-games-2026-12-24.csv', 'Backups/x.json', 'docs/phase24-data.json']) {
+  check(REAL_DATA.test(name), `the real-data rule covers ${name}`);
+}
 
 done('rules');

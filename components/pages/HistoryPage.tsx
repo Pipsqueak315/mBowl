@@ -26,7 +26,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { readSessions, readSessionsResult, writeSessions, revertSessionsCache, readSettings, KEYS } from '@/src/storage';
 import { writeBackup } from '@/src/backup';
-import { countFrames } from '@/src/frames';
+import { calcFrameStats } from '@/src/stats';
+import { scoreColor, seriesColor } from '@/src/bands';
+import { formatShortDate, todayISO } from '@/src/dates';
 import { notifyDataChanged, onDataChanged } from '@/src/dataEvents';
 import type { ThrowEntry, GameEntry, Session, Settings } from '@/src/types';
 import HeaderIconButton from '@/components/v2/HeaderIconButton';
@@ -72,20 +74,6 @@ function emptyCopy(filter: FilterType, seasonLabel: string | null, anySessions: 
   return { title, subtitle };
 }
 
-function formatDate(dateStr: string): string {
-  const d = new Date(dateStr + 'T12:00:00');
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-}
-
-// Local today as YYYY-MM-DD, for resolving the current season.
-function todayISO(): string {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
 function sessionAvg(games: GameEntry[]): number {
   const scored = games.filter(g => g.score != null);
   if (!scored.length) return 0;
@@ -94,19 +82,6 @@ function sessionAvg(games: GameEntry[]): number {
 
 function seriesTotal(games: GameEntry[]): number {
   return games.reduce((sum, g) => sum + (g.score ?? 0), 0);
-}
-
-function scoreColor(score: number, avg: number): string {
-  const diff = score - avg;
-  if (diff >= 5) return '#30D158';
-  if (diff >= -5) return '#FF9F0A';
-  return '#FF453A';
-}
-
-function seriesColor(total: number): string {
-  if (total > 550) return '#30D158';
-  if (total >= 500) return '#FF9F0A';
-  return '#FF453A';
 }
 
 function typeBadgeColor(type: Session['type']): string {
@@ -129,25 +104,6 @@ function typeLabel(type: Session['type']): string {
     case 'practice': return 'Practice';
     case 'tournament': return 'Tournament';
   }
-}
-
-function calcFrameStats(
-  games: GameEntry[]
-): { strikes: number; sparesPct: number | null; opens: number } | null {
-  const gamesWithFrames = games.filter((g) => g.frames && g.frames.length === 10);
-  if (!gamesWithFrames.length) return null;
-
-  // v2.1 D2: the shared frame rule -- all 10 frames, fill balls not counted.
-  // (An X X X 10th used to add 3 strikes here and 1 everywhere else.)
-  let strikes = 0, spares = 0, opens = 0;
-  for (const game of gamesWithFrames) {
-    const c = countFrames(game.frames);
-    strikes += c.strikes;
-    spares += c.spares;
-    opens += c.opens;
-  }
-  const chances = spares + opens;
-  return { strikes, sparesPct: chances > 0 ? (spares / chances) * 100 : null, opens };
 }
 
 function MadeCutBadge({ madeCut }: { madeCut: string | null }) {
@@ -192,7 +148,7 @@ function ShareCardView({ session }: { session: Session }) {
     <View style={sc.card}>
       {/* Header row */}
       <View style={sc.headerRow}>
-        <Text style={sc.date}>{formatDate(session.date)}</Text>
+        <Text style={sc.date}>{formatShortDate(session.date)}</Text>
         <View style={[sc.badge, { backgroundColor: typeBadgeColor(session.type) }]}>
           <Text style={[sc.badgeText, { color: typeBadgeTextColor(session.type) }]}>
             {typeLabel(session.type)}
@@ -401,7 +357,7 @@ function SessionCard({
             and a chevron on the right. */}
         <View style={styles.cardHeader}>
           <View style={styles.cardLeft}>
-            <Text style={styles.cardDate}>{formatDate(session.date)}</Text>
+            <Text style={styles.cardDate}>{formatShortDate(session.date)}</Text>
             <Text style={styles.cardSub} numberOfLines={1}>
               {[
                 typeLabel(session.type),

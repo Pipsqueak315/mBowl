@@ -7,8 +7,8 @@ description: Finish an mBowl change end to end — run every check, get the revi
 
 Never skip a step. If any step fails, stop and report; nothing ships on a red check.
 
-1. **Checks.** Run `npm run check`. Every check must pass (TypeScript, leaves,
-   seasons, rules, stats harness). Fix failures before continuing.
+1. **Checks.** Run `npm run check`. Every check must pass (TypeScript, the pure
+   logic, rules, native baseline, stats harness). Fix failures before continuing.
 2. **Review.** Run the `reviewer` agent on the diff (`git diff master...HEAD`).
    Fix every BLOCK finding. Report WARN findings to Marcus in one line each.
 3. **Risk gate.** Level 2 (stored data) or Level 3 (native) changes need
@@ -20,8 +20,8 @@ Never skip a step. If any step fails, stop and report; nothing ships on a red ch
    time, multi-line messages via a file and `git commit -F <file>`.
 5. **Merge.** Open a PR into master (or merge if Marcus says so). CI
    (`ci.yml`) runs `npm run check` on GitHub.
-6. **OTA (Level 1–2 only).** After merge: `npm run ship:ota` on the PC, or run
-   the **OTA** workflow on GitHub (Actions → OTA → Run workflow). Never type
+6. **OTA (Level 1–2 only).** After merge: run the **OTA** workflow on GitHub
+   (Actions → OTA → Run workflow); `npm run ship:ota` on the PC is the spare. Never type
    `eas update` by hand — the hook blocks it.
 7. **Record.** Bump the session brief REV (copy the latest
    `mBowl-SessionBrief-REV*.md` to the next number), add a Session Notes row,

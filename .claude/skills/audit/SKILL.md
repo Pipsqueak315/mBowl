@@ -17,10 +17,11 @@ previous audit doc so known items aren't re-reported as new.
 Give each agent ONE slice and the project rules (CLAUDE.md Non-Negotiables,
 Storage Keys + read-state rules, Locked Decisions). Suggested slices:
 - **Data safety:** `src/storage.ts`, `src/backup.ts`, `app/_layout.tsx` seed path.
-- **Scoring:** `app/log-frames.tsx` scorer, frame entry, 10th frame, edit-from-History path.
+- **Scoring:** `src/scoring.ts`, `src/frames.ts`, `app/log-frames.tsx` frame entry, 10th frame, edit-from-History path.
 - **Draft + Log:** `components/pages/LogPage.tsx` draft save/restore/submit, Live game request (`src/v2/liveGame.ts`).
 - **History + edit:** `components/pages/HistoryPage.tsx`, `components/EditSessionModal.tsx`, the FRAME_RESULT hand-off.
-- **Stats math:** `components/pages/StatsPage.tsx`, `src/leaveUtils.js`, `src/seasons.ts`, `src/sessionFilter.ts`.
+- **Stats math:** `src/stats.ts`, `src/bands.ts`, `src/leaveUtils.js`, `src/spareLeak.ts`, `src/goalPath.ts`, `src/extras.ts`, `src/dates.ts`, `src/seasons.ts`, `src/sessionFilter.ts`.
+- **Stats page:** `components/pages/StatsPage.tsx` (rendering, filters, refresh).
 - **Settings:** `components/SettingsContent.tsx` (seasons CRUD, balls, export/restore).
 - **Reference tab + subtabs.**
 - **Native/config:** `app.json`, `package.json`, notifications, OTA channel.

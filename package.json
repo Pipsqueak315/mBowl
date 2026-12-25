@@ -9,6 +9,7 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "check": "node scripts/checks/run-all.mjs",
+    "native-baseline": "node scripts/native-baseline.mjs",
     "ship:ota": "node scripts/ship-ota.mjs",
     "backup-check": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/checks/register.mjs scripts/checks/backup-check.mjs",
     "bands": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/checks/register.mjs scripts/checks/bands.mjs"

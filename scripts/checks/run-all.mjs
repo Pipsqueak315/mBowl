@@ -9,7 +9,10 @@
 //   4d. plumbing — storage cache, backup file, kept copies, restore (real src/storage.ts, backup.ts on an in-memory phone)
 //   4e. scoring — the scorer (real src/scoring.ts)
 //   4f. stats   — Stats math + the 10-frame rule (real src/stats.ts, frames.ts)
+//   4g. dates   — local days and week numbers (real src/dates.ts)
+//   4h. bands   — score and percentage colors (real src/bands.ts)
 //   5. rules    — CLAUDE.md rules that a grep can enforce
+//   5b. native  — native packages still match the build on the phone (S5)
 //   6. stats    — Phase 24 harness on the 18 seeds (real src/stats.ts)
 //
 // Exit code 0 = everything passed. CI (ci.yml) and the /ship skill run this.
@@ -32,7 +35,7 @@ if (!skipTsc) {
     args: existsSync(tsc) ? [tsc, '--noEmit', '-p', ROOT] : null,
   });
 }
-for (const name of ['leaves', 'seasons', 'goals', 'insights', 'reference', 'extras', 'plumbing', 'scoring', 'stats', 'rules']) {
+for (const name of ['leaves', 'seasons', 'goals', 'insights', 'reference', 'extras', 'plumbing', 'scoring', 'stats', 'dates', 'bands', 'rules', 'native']) {
   steps.push({
     name,
     cmd: process.execPath,

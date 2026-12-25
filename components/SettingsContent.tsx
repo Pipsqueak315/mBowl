@@ -32,6 +32,8 @@ import { readSessions } from '@/src/storage';
 import { ballWear, sessionsToCsv } from '@/src/extras';
 import type { Session } from '@/src/types';
 import { notifyDataChanged } from '@/src/dataEvents';
+import { formatShortDate, parseISODate, toISODate } from '@/src/dates';
+import StrengthDots from '@/components/v2/StrengthDots';
 import ScalePressable from '@/components/ScalePressable';
 import SegmentedControl from '@/components/v2/SegmentedControl';
 import type { Settings, Ball, Season } from '@/src/types';
@@ -83,11 +85,7 @@ function TappableStrengthDots({
       accessibilityLabel={`Strength ${strength} of 5`}
       accessibilityHint="Opens a list to change it"
     >
-      <View style={styles.dotsRow}>
-        {[1, 2, 3, 4, 5].map(i => (
-          <View key={i} style={[styles.dot, i <= strength ? styles.dotFilled : styles.dotEmpty]} />
-        ))}
-      </View>
+      <StrengthDots strength={strength} />
     </TouchableOpacity>
   );
 }
@@ -345,36 +343,6 @@ export default function SettingsContent({ onClose }: Props) {
   }
 
   // ---------------------------------------------------------------------------
-  // Date helpers — avoid timezone shifts by parsing with noon UTC offset
-  // ---------------------------------------------------------------------------
-
-  function parseDate(iso?: string | null): Date {
-    if (!iso) return new Date();
-    const d = new Date(iso + 'T12:00:00');
-    // A malformed stored date must never reach the native date picker.
-    return Number.isNaN(d.getTime()) ? new Date() : d;
-  }
-
-  function formatDateDisplay(iso?: string | null): string {
-    if (!iso) return 'Not set';
-    const d = new Date(iso + 'T12:00:00');
-    return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
-  }
-
-  function formatDateShort(iso?: string | null): string {
-    if (!iso) return '—';
-    const d = new Date(iso + 'T12:00:00');
-    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-  }
-
-  function toISODate(d: Date): string {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return y + '-' + m + '-' + day;
-  }
-
-  // ---------------------------------------------------------------------------
   // Ball actions
   // ---------------------------------------------------------------------------
 
@@ -545,7 +513,7 @@ export default function SettingsContent({ onClose }: Props) {
         >
           <Text style={styles.fieldLabel}>Start Date</Text>
           <Text style={seasonDraft.start ? styles.valueSet : styles.valueDim}>
-            {formatDateDisplay(seasonDraft.start)}
+            {formatShortDate(seasonDraft.start, 'Not set')}
           </Text>
         </TouchableOpacity>
         {showSeasonStartPicker && (
@@ -557,7 +525,7 @@ export default function SettingsContent({ onClose }: Props) {
               <Text style={styles.pickerDoneText}>Done</Text>
             </TouchableOpacity>
             <DateTimePicker
-              value={parseDate(seasonDraft.start)}
+              value={parseISODate(seasonDraft.start)}
               mode="date"
               display="spinner"
               onChange={(_e, d) => {
@@ -673,7 +641,7 @@ export default function SettingsContent({ onClose }: Props) {
                   <View style={styles.seasonRowText}>
                     <Text style={styles.seasonLabel}>{s.label}</Text>
                     <Text style={styles.seasonRange}>
-                      {formatDateShort(s.start)} → {s.end ? formatDateShort(s.end) : 'open'}
+                      {formatShortDate(s.start)} → {s.end ? formatShortDate(s.end) : 'open'}
                       {s.weeks ? ` · ${s.weeks} wks` : ''}
                     </Text>
                   </View>
@@ -856,7 +824,7 @@ export default function SettingsContent({ onClose }: Props) {
                                 setCareEdit(editing ? null : {
                                   ballId: ball.id,
                                   field,
-                                  date: ball[field] ? parseDate(ball[field]) : new Date(),
+                                  date: ball[field] ? parseISODate(ball[field]) : new Date(),
                                 })
                               }
                             >
@@ -864,7 +832,7 @@ export default function SettingsContent({ onClose }: Props) {
                                 {field === 'resurfacedOn' ? 'Resurfaced' : 'Oil extracted'}
                               </Text>
                               <Text style={w ? styles.careValue : styles.valueDim}>
-                                {w ? `${formatDateShort(w.date)} · ${w.games} game${w.games === 1 ? '' : 's'} since` : 'Not set'}
+                                {w ? `${formatShortDate(w.date)} · ${w.games} game${w.games === 1 ? '' : 's'} since` : 'Not set'}
                               </Text>
                             </TouchableOpacity>
                             {editing && careEdit && (
@@ -1189,22 +1157,6 @@ const styles = StyleSheet.create({
     padding: 0,
     borderBottomWidth: 1,
     borderBottomColor: '#00CEC9',
-  },
-  // Strength dots
-  dotsRow: {
-    flexDirection: 'row',
-    gap: 4,
-  },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  dotFilled: {
-    backgroundColor: '#00CEC9',
-  },
-  dotEmpty: {
-    backgroundColor: '#38383A',
   },
   // Empty / bottom
   emptyCard: {

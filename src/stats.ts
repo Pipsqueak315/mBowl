@@ -1,7 +1,7 @@
 // v2.1 P41: the Stats math, moved out of components/pages/StatsPage.tsx so the
 // checks test the real code (scripts/checks/stats.check.mjs, phase24-verify.mjs).
 // Everything is computed at read time from saved sessions; nothing is stored.
-import type { Session } from './types';
+import type { GameEntry, Session } from './types';
 import { computeLeaveStats } from './leaveUtils';
 import { countFrames, firstBallPins, frameIsMark, frameIsOpen } from './frames';
 
@@ -91,6 +91,27 @@ export function calcMetrics(sessions: Session[]): Metrics | null {
   }
 
   return { avg, highGame, highSeries, frameStats, gameCount: allGames.length, sessionCount: sessions.length };
+}
+
+// One night's Strikes / Spare % / Opens (History's expanded row and share card;
+// v2.1 A10-8: moved from HistoryPage unchanged). Finished framed games only.
+export function calcFrameStats(
+  games: GameEntry[]
+): { strikes: number; sparesPct: number | null; opens: number } | null {
+  const gamesWithFrames = games.filter((g) => g.frames && g.frames.length === 10);
+  if (!gamesWithFrames.length) return null;
+
+  // v2.1 D2: the shared frame rule -- all 10 frames, fill balls not counted.
+  // (An X X X 10th used to add 3 strikes here and 1 everywhere else.)
+  let strikes = 0, spares = 0, opens = 0;
+  for (const game of gamesWithFrames) {
+    const c = countFrames(game.frames);
+    strikes += c.strikes;
+    spares += c.spares;
+    opens += c.opens;
+  }
+  const chances = spares + opens;
+  return { strikes, sparesPct: chances > 0 ? (spares / chances) * 100 : null, opens };
 }
 
 // Build series-per-session data (one point per 3-game session, chronological).
