@@ -86,5 +86,6 @@ eq(houses.map((h) => [h.house, h.games, h.avg]), [[DEFAULT_HOUSE, 2, 190], ['Awa
 const card = T.calcFrameStats([{ score: 200, frames: mixed }, { score: 1, frames: mixed.slice(0, 9) }]);
 eq([card.strikes, Math.round(card.sparesPct), card.opens], [6, 75, 1], 'History card: same counts as Stats, unfinished games left out');
 eq(T.calcFrameStats([{ score: 200, frames: null }]), null, 'History card: nothing without frames');
+eq(T.calcFrameStats([{ score: null, frames: mixed }]), null, 'History card: a blank score is left out, as on Stats');
 
 done('stats');

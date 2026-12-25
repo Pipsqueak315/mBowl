@@ -98,7 +98,7 @@ export function calcMetrics(sessions: Session[]): Metrics | null {
 export function calcFrameStats(
   games: GameEntry[]
 ): { strikes: number; sparesPct: number | null; opens: number } | null {
-  const gamesWithFrames = games.filter((g) => g.frames && g.frames.length === 10);
+  const gamesWithFrames = games.filter((g) => hasFramedScore(g) && g.frames?.length === 10);
   if (!gamesWithFrames.length) return null;
 
   // v2.1 D2: the shared frame rule -- all 10 frames, fill balls not counted.

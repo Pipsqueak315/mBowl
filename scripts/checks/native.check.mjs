@@ -15,6 +15,10 @@ if (existsSync(BASELINE)) {
       check(base.packages[name] === now.packages[name], `native package ${name}`,
         `the ${base.version} app has ${base.packages[name] ?? 'no copy'}, this tree has ${now.packages[name] ?? 'none'}. An update can't change native code: undo it, or make a new Mac build with a new expo.version`);
     }
+    for (const name of now.dependencies) {
+      check(base.dependencies.includes(name), `known dependency ${name}`,
+        `it is new since the ${base.version} app was built. JavaScript only (no ios/ folder, no podspec)? Then add its name to "dependencies" in scripts/native-baseline.json by hand. Otherwise it needs a new Mac build`);
+    }
     for (const key of new Set([...Object.keys(base.appConfig), ...Object.keys(now.appConfig)])) {
       check(JSON.stringify(base.appConfig[key]) === JSON.stringify(now.appConfig[key]), `app.json "${key}"`,
         'changed since the app was built; an update cannot change it');

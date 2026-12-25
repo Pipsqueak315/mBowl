@@ -73,10 +73,18 @@ export function computeGoalPath(
   let games = 0;
   let maxWeek = 0;
   const ahead = new Set<number>();
+  // How far each night's league week runs ahead of the calendar. When every
+  // night does (the season's start date was moved later), that is just how the
+  // weeks are numbered, not a pre-bowl. Needs a few nights to tell.
+  const leads = league.flatMap((s) => {
+    const night = seasonStart ? parseISODateOrNull(s.date) : null;
+    return night && typeof s.week === 'number' && s.week > 0 ? [s.week - calcWeek(night, seasonStart)] : [];
+  });
+  const shift = leads.length >= 3 ? Math.max(0, Math.min(...leads)) : 0;
   for (const s of league) {
     if (typeof s.week === 'number' && Number.isFinite(s.week) && s.week > 0) {
       const night = seasonStart ? parseISODateOrNull(s.date) : null;
-      if (night && s.week > calcWeek(night, seasonStart)) ahead.add(s.week);
+      if (night && s.week - shift > calcWeek(night, seasonStart)) ahead.add(s.week);
       else if (s.week > maxWeek) maxWeek = s.week;
     }
     for (const g of s.games ?? []) {

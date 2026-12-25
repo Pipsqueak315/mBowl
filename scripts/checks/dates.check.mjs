@@ -32,6 +32,13 @@ const sat = on(2026, 12, 26, 18);
 eq(D.formDateIsStale(sat, sat.getTime(), on(2026, 12, 26, 23, 59)), false, 'same day');
 eq(D.formDateIsStale(sat, on(2026, 12, 26, 23).getTime(), on(2026, 12, 27, 0, 30)), false, 'a league night past midnight keeps its date');
 eq(D.formDateIsStale(sat, on(2026, 12, 26, 21, 45).getTime(), on(2026, 12, 27, 9, 30)), true, 'the next morning it is old');
+// The one decision used on focus, on coming back to the app AND right before a
+// game is opened (the Live game button beats the focus check).
+const friday = on(2026, 12, 25, 21);
+const step = (over = {}) => D.formDateStep({ date: friday, lastCurrentAt: friday.getTime(), now: sat, bowled: false, prep: false, pinned: false, ...over });
+eq(step(), 'move', 'empty form from Friday: today, quietly');
+eq(step({ prep: true }), 'ask', 'only an opponent typed on Friday: ask');
+eq([step({ bowled: true, prep: true }), step({ pinned: true }), step({ now: on(2026, 12, 26, 0, 30) }), step({ date: sat })], ['keep', 'keep', 'keep', 'keep'], 'bowled, picked, past midnight or today: keep');
 eq(D.shouldAskAboutDate(on(2026, 12, 25, 20), false, sat), true, 'opponent typed Friday, opened Saturday: ask');
 eq(D.shouldAskAboutDate(on(2026, 12, 25, 20), true, sat), false, 'something was bowled: that date is right');
 eq(D.shouldAskAboutDate(on(2026, 12, 26, 9), false, sat), false, 'already today');
