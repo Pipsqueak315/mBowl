@@ -7,6 +7,8 @@
 //   4b. insights — 190 recipe, Leave -> fix, Tilt cost (real src/recipe.ts, leaveFixes.ts, tiltCost.ts)
 //   4c. reference — Reference v2 content + the one-time v1 -> v2 upgrade (real src/referenceUpgrade.ts)
 //   4d. plumbing — storage cache, backup file, kept copies, restore (real src/storage.ts, backup.ts on an in-memory phone)
+//   4d2. launch  — seeding, first-launch restore, shadow recovery (real src/launch.ts)
+//   4d3. session — what Submit and Edit save, the draft rules (real src/sessionBuild.ts, draft.ts)
 //   4e. scoring — the scorer (real src/scoring.ts)
 //   4f. stats   — Stats math + the 10-frame rule (real src/stats.ts, frames.ts)
 //   4g. dates   — local days and week numbers (real src/dates.ts)
@@ -35,7 +37,7 @@ if (!skipTsc) {
     args: existsSync(tsc) ? [tsc, '--noEmit', '-p', ROOT] : null,
   });
 }
-for (const name of ['leaves', 'seasons', 'goals', 'insights', 'reference', 'extras', 'plumbing', 'scoring', 'stats', 'dates', 'bands', 'rules', 'native']) {
+for (const name of ['leaves', 'seasons', 'goals', 'insights', 'reference', 'extras', 'plumbing', 'launch', 'session', 'scoring', 'stats', 'dates', 'bands', 'rules', 'native']) {
   steps.push({
     name,
     cmd: process.execPath,

@@ -31,11 +31,8 @@ import {
 } from '@/src/sessionForm';
 import { parseISODate, toISODate } from '@/src/dates';
 import StrengthDots from '@/components/v2/StrengthDots';
-import { gameExtrasFromForm, gameExtrasToForm, gameExtrasInvalid, isCondition, DEFAULT_HOUSE, drillShots, normalizeDrill } from '@/src/extras';
-
-// Phase 31B: the per-game extras are rebuilt from the form, so an old copy of
-// any of them never rides along after Marcus clears it.
-const EXTRA_KEYS = ['speed', 'feet', 'target', 'switchFrame', 'switchBall'] as const;
+import { editFormOf, sessionFromEdit, type EditGame } from '@/src/sessionBuild';
+import { gameExtrasInvalid, DEFAULT_HOUSE, drillShots, normalizeDrill } from '@/src/extras';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -43,19 +40,6 @@ const EXTRA_KEYS = ['speed', 'feet', 'target', 'switchFrame', 'switchBall'] as c
 
 export type EditableSession = Session;
 
-type EditGame = {
-  game: number;
-  score: string;
-  ball: string;
-  notes: string;
-  frames: ThrowEntry[] | null;
-  // Phase 31B form strings
-  speed: string;
-  feet: string;
-  target: string;
-  switchFrame: string;
-  switchBall: string;
-};
 // ---------------------------------------------------------------------------
 // Main export
 // ---------------------------------------------------------------------------
@@ -112,30 +96,22 @@ export default function EditSessionModal({
     // Normally a fresh open starts clean, but a session handed back from the
     // frame editor already carries unsaved edits — stay dirty so Cancel warns.
     setDirty(initiallyDirtyRef.current);
-    setSessionType(session.type);
-    setDateStr(session.date);
-    setWeek(session.week != null ? String(session.week) : '');
-    setOpponent(session.opponent ?? '');
-    setTournamentName(session.name ?? '');
-    setTournamentFormat(session.format ?? '');
-    setTournamentPattern(session.pattern ?? '');
-    setMadeCut((session.madeCut as MadeCut) ?? 'N/A');
-    setPlacement(session.placement ?? '');
+    const form = editFormOf(session);
+    setSessionType(form.sessionType);
+    setDateStr(form.dateStr);
+    setWeek(form.week);
+    setOpponent(form.opponent);
+    setTournamentName(form.tournamentName);
+    setTournamentFormat(form.tournamentFormat);
+    setTournamentPattern(form.tournamentPattern);
+    setMadeCut(form.madeCut);
+    setPlacement(form.placement);
     // F11: each game's score as it was saved, for the override confirm below.
-    savedScoresRef.current = session.games.map(g => (g.score != null ? String(g.score) : ''));
-    setGames(
-      session.games.map(g => ({
-        game: g.game,
-        score: g.score != null ? String(g.score) : '',
-        ball: g.ball ?? '',
-        notes: g.notes ?? '',
-        frames: g.frames ?? null,
-        ...gameExtrasToForm(g),
-      }))
-    );
-    setSessionNotes(session.notes ?? '');
-    setHouse(session.house ?? '');
-    setCondition(isCondition(session.condition) ? session.condition : null);
+    savedScoresRef.current = form.games.map(g => g.score);
+    setGames(form.games);
+    setSessionNotes(form.sessionNotes);
+    setHouse(form.house);
+    setCondition(form.condition);
     readBalls().then(b => {
       if (active) setAvailableBalls(pickerBalls(b));
     });
@@ -159,45 +135,10 @@ export default function EditSessionModal({
   // so in-progress field edits survive the round trip to the frame editor.
   function buildSession(formGames: EditGame[] = games): EditableSession | null {
     if (!session) return null;
-    return {
-      // Phase 31B: start from the saved session so any field this sheet does
-      // not edit (drill counts, anything newer) is carried, never dropped.
-      ...session,
-      id: session.id,
-      type: sessionType,
-      date: dateStr,
-      week:
-        sessionType === 'league' || sessionType === 'makeup'
-          ? parseInt(week, 10) || null
-          : null,
-      opponent:
-        sessionType === 'league' || sessionType === 'makeup'
-          ? opponent.trim() || null
-          : null,
-      name: sessionType === 'tournament' ? tournamentName.trim() || null : null,
-      format: sessionType === 'tournament' ? tournamentFormat.trim() || null : null,
-      pattern: sessionType === 'tournament' ? tournamentPattern.trim() || null : null,
-      madeCut: sessionType === 'tournament' ? madeCut : null,
-      placement: sessionType === 'tournament' ? placement.trim() || null : null,
-      games: formGames.map((g, i) => {
-        const saved: Partial<GameEntry> = { ...(session.games[i] ?? {}) };
-        for (const k of EXTRA_KEYS) delete saved[k];
-        return {
-          ...saved,
-          game: g.game,
-          score: g.score ? parseInt(g.score, 10) : null,
-          ball: g.ball || null,
-          frames: g.frames,
-          notes: g.notes.trim() || null,
-          ...gameExtrasFromForm(g),
-        };
-      }),
-      notes: sessionNotes.trim() || null,
-      house: house.trim() || null,
-      condition,
-      // Kept whatever the type (a type change must never delete drill counts).
-      drill: session.drill ?? null,
-    };
+    return sessionFromEdit(session, {
+      sessionType, dateStr, week, opponent, tournamentName, tournamentFormat, tournamentPattern,
+      madeCut, placement, games: formGames, sessionNotes, house, condition,
+    });
   }
 
   // F11 (Nov 15): typing a new score on a game that has frames used to save

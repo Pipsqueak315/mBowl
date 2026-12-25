@@ -5,3 +5,6 @@ export const AppState = {
     return { remove: () => appStateListeners.delete(fn) };
   },
 };
+// Alerts shown, newest last. (No buttons are pressed.)
+export const alerts = [];
+export const Alert = { alert: (title, message) => { alerts.push({ title, message }); } };

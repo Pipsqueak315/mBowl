@@ -59,8 +59,6 @@ import {
   DRILL_TARGETS,
   emptyDrill,
   drillShots,
-  gameExtrasFromForm,
-  gameExtrasHaveContent,
   gameExtrasInvalid,
   lastHouse,
   normalizeDrill,
@@ -76,6 +74,8 @@ import {
 } from '@/src/v2/liveGame';
 import type { ThrowEntry, Ball, DraftData, Settings, Session, LaneCondition, DrillCounts, DrillTarget } from '@/src/types';
 import { formDateIsStale, formatDayDate, shouldAskAboutDate, toISODate, weekFor } from '@/src/dates';
+import { draftHasContent, draftHasGameContent } from '@/src/draft';
+import { sessionFromLogForm } from '@/src/sessionBuild';
 import {
   CONDITION_SEGMENTS,
   MADE_CUT_SEGMENTS,
@@ -93,53 +93,6 @@ import StrengthDots from '@/components/v2/StrengthDots';
 
 function makeGame(): Game {
   return { id: String(Date.now() + Math.random()), score: '', ball: '', notes: '' };
-}
-
-// Does this draft hold anything a user would want restored? Date and week are
-// auto-initialised on mount/reset, so they are NOT content — a form carrying
-// only those is the empty skeleton. The auto-save effect uses this to refuse
-// persisting an empty draft, which is the single guard behind S5 and S6:
-//   S5 — post-submit resetForm() must not recreate a phantom empty draft.
-//   S6 — mount setWeek() must not overwrite the real persisted draft (still in
-//        pendingDraft memory) with the empty form while Resume is pending.
-// Returning false here makes auto-save SKIP (never writeDraft(null)), so an
-// existing persisted draft is preserved, not deleted.
-function draftHasContent(d: DraftData): boolean {
-  if (d.opponent?.trim()) return true;
-  if (d.sessionNotes?.trim()) return true;
-  if (d.tournamentName?.trim()) return true;
-  if (d.tournamentFormat?.trim()) return true;
-  if (d.tournamentPattern?.trim()) return true;
-  if (d.placement?.trim()) return true;
-  if (d.madeCut && d.madeCut !== 'N/A') return true;
-  if (d.sessionType && d.sessionType !== 'league') return true;
-  for (const g of d.games ?? []) {
-    if (g.score) return true;
-    if (g.ball) return true;
-    if (g.notes?.trim()) return true;
-    if (g.frames && g.frames.length > 0) return true;
-    if (gameExtrasHaveContent(g)) return true; // Phase 31B
-  }
-  // Phase 31B: a lane condition or a drill shot is content; the house is not
-  // (it is pre-filled from the last session).
-  if (d.condition) return true;
-  if (drillShots(d.drill) > 0) return true;
-  return false;
-}
-
-// F7 (Nov 15): does the form hold anything tied to the night it was bowled --
-// a score, ball, frames, game or session notes? Typing only the opponent (or
-// the session type / tournament name) a day early to get ahead is prep, not
-// bowling, so S19's date/week refresh may still move that form's date to today.
-function draftHasGameContent(d: Pick<DraftData, 'games' | 'sessionNotes' | 'drill'>): boolean {
-  if (d.sessionNotes?.trim()) return true;
-  if (drillShots(d.drill) > 0) return true; // Phase 31B: drill shots belong to their night
-  for (const g of d.games ?? []) {
-    if (g.score || g.ball || g.notes?.trim()) return true;
-    if (g.frames && g.frames.length > 0) return true;
-    if (gameExtrasHaveContent(g)) return true;
-  }
-  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -951,43 +904,10 @@ export default function LogPage() {
       if (!go) return false;
     }
 
-    const session = {
-      id: (submitIdRef.current ??= Date.now()),
-      type: sessionType,
-      date: toISODate(date),
-      week: (sessionType === 'league' || sessionType === 'makeup')
-        ? parseInt(week, 10) || null
-        : null,
-      opponent: (sessionType === 'league' || sessionType === 'makeup')
-        ? opponent.trim() || null
-        : null,
-      name: sessionType === 'tournament' ? tournamentName.trim() || null : null,
-      format: sessionType === 'tournament' ? tournamentFormat.trim() || null : null,
-      pattern: sessionType === 'tournament' ? tournamentPattern.trim() || null : null,
-      madeCut: sessionType === 'tournament' ? madeCut : null,
-      placement: sessionType === 'tournament' ? placement.trim() || null : null,
-      games: games.map((g, i) => ({
-        game: i + 1,
-        score: g.score ? parseInt(g.score, 10) : null,
-        ball: g.ball || null,
-        frames: g.frames
-          ? g.frames.map((f) => ({
-              throws: f.throws,
-              note: f.note || null,
-              throwNotes: f.throwNotes ?? {},
-              pinsStanding: f.pinsStanding ?? null,
-              ...(f.missTag ? { missTag: f.missTag } : {}),
-            }))
-          : null,
-        notes: g.notes.trim() || null,
-        ...gameExtrasFromForm(g),
-      })),
-      notes: sessionNotes.trim() || null,
-      // Phase 31B (optional; absent when blank)
-      ...(house.trim() ? { house: house.trim() } : {}),
-      ...(condition ? { condition } : {}),
-      ...(sessionType === 'practice' && drillShots(drill) > 0 ? { drill } : {}),
-    };
+    const session = sessionFromLogForm((submitIdRef.current ??= Date.now()), {
+      sessionType, date, week, opponent, tournamentName, tournamentFormat, tournamentPattern,
+      madeCut, placement, games, sessionNotes, house, condition, drill,
+    });
 
     // writeSessions is a full replace — `existing` becomes the entire store.
     // A failed or corrupt read reports [], and appending to that would erase
