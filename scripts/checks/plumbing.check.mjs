@@ -217,7 +217,7 @@ await B.writeBackup();
 check(files.get(MAIN).text === good, 'disk full: the old backup is still whole');
 eq(strays(), [], 'and no half-written file is left');
 let out = await B.exportBackup();
-eq([out.success, shared.length], [false, 0], 'Export stops instead of sharing the old file');
+eq([out.success, out.old, shared.length], [false, undefined, 0], 'Export stops instead of sharing the old file');
 fs.failWrite = false;
 eq([(await B.exportBackup()).success, shared.length], [true, 1], 'with space again, Export shares');
 eq(main().settings.targetAverage, 191, 'a file with the latest change in it');
@@ -226,7 +226,7 @@ fs.failMove = true;
 await S.writeSettings({ targetAverage: 192 });
 await B.writeBackup();
 fs.failMove = false;
-check(!files.has(MAIN) && strays().length === 1, '(the main file is gone, the new one is complete)');
+check(!files.has(MAIN) && strays().length === 1 && !/mBowl-(kept|daily|edit)-/.test(strays()[0].split('/').pop().slice(0, 12)), '(the main file is gone, the new one is complete)');
 eq((await B.inspectBackupFile()).summary?.sessions, 2, 'the interrupted move is finished on the next look');
 eq([main().settings.targetAverage, strays().length], [192, 0], 'with the newer data');
 // a refused refresh: offer the old one, by name
@@ -254,16 +254,24 @@ eq(JSON.parse(beforeRestore).unreadable, { [S.KEYS.BALLS]: '{broken' }, 'the unr
 eq((await B.restoreFromPickedJson(beforeRestore)).success, true, 'and the copy itself restores');
 eq([await phone(), (await S.readBalls())[0].id], [[1, 2], 'x'], 'sessions back, balls from the shadow');
 
+// the same with text that parses but isn't usable
+await fresh();
+store.set(S.KEYS.SESSIONS, asJson([session(1), null])); store.set(S.KEYS.SETTINGS, '[1]');
+eq((await B.restoreFromPickedJson(pretty)).success, true, 'restore over sessions with a hole in them');
+const second = files.get([...files.keys()].find((p) => p.includes('before-restore'))).text;
+eq(Object.keys(JSON.parse(second).unreadable), [S.KEYS.SESSIONS, S.KEYS.SETTINGS], 'both are kept as they were');
+eq([(await B.restoreFromPickedJson(second)).success, await phone()], [true, [1, 2]], 'and the copy restores, from the shadow');
+
 // V3-1: a copy before an edit
 await fresh();
 const edits = () => [...files.keys()].filter((p) => p.includes('mBowl-edit-'));
+await B.keepCopyBeforeEdit(12);
 await B.keepCopyBeforeEdit(2);
+eq(edits().length, 2, 'session 12 is not session 2');
 await S.writeSessions([session(1), session(2), session(3)]);
 await B.keepCopyBeforeEdit(2);
-eq(edits().length, 1, 'one copy per session per day');
-eq(JSON.parse(files.get(edits()[0]).text).sessions.length, 2, 'the first one, from before the change');
-await B.keepCopyBeforeEdit(12);
-eq(edits().length, 2, 'session 12 is not session 2');
+eq(edits().length, 2, 'one copy per session per day');
+eq(JSON.parse(files.get(edits()[1]).text).sessions.length, 2, 'the first one, from before the change');
 eq('summary' in B.summarizeBackup(files.get(edits()[0]).text), true, 'Restore from file accepts it');
 fs.failWrite = true;
 await B.keepCopyBeforeEdit(99);
@@ -271,10 +279,13 @@ fs.failWrite = false;
 eq(edits().length, 2, 'no room for a copy: no broken copy, and no error');
 for (let i = 100; i < 115; i++) await B.keepCopyBeforeEdit(i);
 eq(edits().length, 10, 'only the newest 10 stay');
-const racing = B.writeBackup();
-await B.keepCopyBeforeEdit(500);
-await racing;
-eq([main().sessions.length, strays().length], [3, 0], 'a copy and the backup can be written at once');
+await Promise.all([B.keepCopyBeforeEdit(501), B.writeBackup(), B.keepCopyBeforeEdit(502)]);
+eq([main().note, main().sessions.length, strays().length], [undefined, 3, 0], 'copies and the backup can be written at once');
+check([501, 502].every((id) => edits().some((n) => n.endsWith(`-${id}.json`))), 'and none of them gets lost');
+files.set('/doc/mBowl-writing-mBowl-edit-x.json.tmp', { text: '{', mtime: 1 });
+files.set('/doc/mBowl-writing-mBowl-backup.json.tmp', { text: '{', mtime: 1 });
+B.clearLeftoverTemps();
+eq(strays(), ['/doc/mBowl-writing-mBowl-backup.json.tmp'], 'half copies from a kill go at launch, the main one is left to its own check');
 
 // A1-2: a read that failed stays failed until there is something to read
 await fresh();
@@ -299,6 +310,9 @@ store.delete(S.KEYS.REFERENCE); store.delete(S.KEYS.SETTINGS);
 await S.writeSessions([session(1), session(2), session(3)]);
 await B.writeBackup();
 eq([main().sessions.length, main().reference, main().settings.targetAverage], [3, { speedNotes: 'n' }, 190], 'the file keeps the last copy of both');
+store.delete(S.KEYS.BALLS); store.delete(S.KEYS.BALLS_BACKUP);
+await B.writeBackup();
+eq(main().balls[0].id, 'x', 'the balls too');
 
 // A7-8: after a failed write the app reads what is on disk
 await fresh();
@@ -309,6 +323,12 @@ store.set = (k, v) => { realSet(k, v); if (full && k === S.KEYS.SETTINGS) { full
 eq(await S.writeSettings({ targetAverage: 250 }), false, 'the write fails, though iOS remembers the value');
 eq((await S.readSettings()).targetAverage, 195, 'the last value that WAS saved is back, not an older one');
 delete store.set;
+// Two saves in a row, the first one fails: its revert must not undo the second.
+let first1 = true;
+store.set = (k, v) => { realSet(k, v); if (first1 && k === S.KEYS.SETTINGS) { first1 = false; throw new Error('disk full'); } return store; };
+const pair = await Promise.all([S.writeSettings({ targetAverage: 1 }), S.writeSettings({ targetAverage: 2 })]);
+delete store.set;
+eq([pair, (await S.readSettings()).targetAverage], [[false, true], 2], 'a revert never lands on a later save');
 
 // A1-4: a call that lands between two runs joins the waiting one
 for (let ticks = 0; ticks < 6; ticks++) {

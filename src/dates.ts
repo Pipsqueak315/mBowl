@@ -1,7 +1,6 @@
 // v2.1 P46: the one place dates are turned into text and back. Before this,
 // seven files carried their own copy. Everything is LOCAL time: a saved date is
 // the plain day it was bowled ("YYYY-MM-DD"), never a UTC timestamp.
-// (backup.ts still has its own two until v2.1 Phase 2.)
 import type { Settings } from './types';
 import { getSeasons, seasonForDate } from './seasons';
 

@@ -2,8 +2,9 @@
 // app/_layout.tsx unchanged, so scripts/checks/launch.check.mjs can test it):
 //   1. First launch ever: restore from a backup file on the phone, or seed.
 //   2. Every launch: a sessions / balls key that reads back empty is recovered
-//      from its shadow copy.
-// Nothing here may write over data it could not read, except from its own shadow copy.
+//      from its shadow copy; balls, settings or reference that are gone come
+//      back from the backup file.
+// Nothing here may write over data it could not read, except from its own second copy.
 import { Alert } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
@@ -11,11 +12,15 @@ import {
   writeSessions,
   readBallsResult,
   writeBalls,
+  readSettingsResult,
+  writeSettings,
+  readReferenceResult,
+  writeReference,
   isValidSessionArray,
   isBallArray,
   KEYS,
 } from './storage';
-import { restoreForFirstLaunch } from './backup';
+import { clearLeftoverTemps, mainFileParts, restoreForFirstLaunch } from './backup';
 import type { Session, Ball } from './types';
 import { SEED_SESSIONS } from './seeds';
 import { INITIAL_BALLS } from './balls';
@@ -29,6 +34,7 @@ export type LaunchResult = {
 
 export async function initStorage(): Promise<LaunchResult> {
   let recovered = false;
+  clearLeftoverTemps();
   // Step 2: Seed flag — seeds run at most once, ever
   let seeded: string | null = null;
   try {
@@ -122,14 +128,29 @@ export async function initStorage(): Promise<LaunchResult> {
   const sessionsRead = await readSessionsResult();
   // Also when the read FAILED (A1-2): a failed read stays failed for this whole
   // run now, so a sessions file that can never be read again would otherwise
-  // never be recovered. The shadow holds the same data, written right after it.
+  // never be recovered. The shadow normally holds the same data, but its last
+  // write can have failed too (that is only logged), so a session that is only in
+  // the backup file is added back, and Marcus is told.
   if (sessionsRead.value.length === 0) {
     try {
       const raw = await AsyncStorage.getItem(KEYS.SESSIONS_BACKUP);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (isValidSessionArray(parsed)) {
-          if (await writeSessions(parsed)) recovered = true;
+          let list: Session[] = parsed;
+          if (sessionsRead.status === 'error') {
+            const have = new Set(parsed.map((s) => String(s.id)));
+            list = [...parsed, ...(await mainFileParts()).sessions.filter((s) => !have.has(String(s.id)))];
+          }
+          if (await writeSessions(list)) {
+            recovered = true;
+            if (sessionsRead.status === 'error') {
+              Alert.alert(
+                'Sessions recovered',
+                `Your saved sessions could not be read, so mBowl used its second copy: ${list.length} session${list.length === 1 ? '' : 's'}. Check that your latest night is there. If it isn't, use Settings → Restore from file… and pick the newest copy in the Backups folder.`
+              );
+            }
+          }
           console.warn('[mBowl] sessions restored from backup');
         }
       }
@@ -153,6 +174,23 @@ export async function initStorage(): Promise<LaunchResult> {
     } catch (e) {
       console.error('[storage] balls restore failed', e);
     }
+  }
+
+  // Settings and reference have no shadow, and the balls' one can be gone too.
+  // When a key reads as "never written" but the backup file has it, put the
+  // file's copy back now: the first small change would otherwise be saved over
+  // the defaults, and the next backup would replace the last good copy. Never
+  // after a failed or unreadable read.
+  try {
+    const [balls, settings, reference] = await Promise.all([readBallsResult(), readSettingsResult(), readReferenceResult()]);
+    if ([balls, settings, reference].some((r) => r.status === 'missing')) {
+      const file = await mainFileParts();
+      if (balls.status === 'missing' && file.balls && (await writeBalls(file.balls))) recovered = true;
+      if (settings.status === 'missing' && file.settings && (await writeSettings(file.settings))) recovered = true;
+      if (reference.status === 'missing' && file.reference && (await writeReference(file.reference))) recovered = true;
+    }
+  } catch (e) {
+    console.error('[mBowl] could not put back data from the backup file', e);
   }
   return { skipBackup: false, recovered };
 }

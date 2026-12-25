@@ -76,7 +76,7 @@ eq(both({ sessionNotes: 'x' }), [true, true], 'so are session notes');
 for (const over of [{ score: '1' }, { ball: 'A' }, { notes: 'x' }, { frames }, { speed: '16' }]) eq(both({ games: [game(over)] }), [true, true], `a game's ${Object.keys(over)[0]} is bowling`);
 
 // A3-6: a night that is saved is never offered again
-eq([draftAlreadySaved(draft({ submitId: 7 }), [{ id: 7 }]), draftAlreadySaved(draft({ submitId: 7 }), [{ id: 8 }]), draftAlreadySaved(draft(), [{ id: 7 }])], [true, false, false], 'only a draft whose own id is saved is a leftover');
+eq([draftAlreadySaved(draft({ submitId: 7 }), [{ id: 7 }]), draftAlreadySaved(draft({ submitId: 7 }), [{ id: 8 }]), draftAlreadySaved(draft(), [{ id: 7 }, {}])], [true, false, false], 'only a draft whose own id is saved is a leftover');
 
 // A3-4: a game in progress with no draft
 setOpenForm(new Date(2026, 11, 12, 20), '14');

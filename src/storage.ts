@@ -92,6 +92,15 @@ const failedReads = new Set<string>();
 const REVERT_KEYS: ReadonlySet<string> = new Set([KEYS.BALLS, KEYS.SETTINGS, KEYS.REFERENCE]);
 const lastStored = new Map<string, string>();
 
+// One write at a time per key, its revert included, so a revert can never land
+// on top of a later write that worked.
+const keyQueues = new Map<string, Promise<unknown>>();
+function inKeyQueue<T>(key: string, job: () => Promise<T>): Promise<T> {
+  const next = (keyQueues.get(key) ?? Promise.resolve()).then(job, job);
+  keyQueues.set(key, next);
+  return next;
+}
+
 /** For the one writer that goes around write(): a Restore. null = unknown now. */
 export function noteStored(key: string, raw: string | null): void {
   if (raw !== null) failedReads.delete(key);
@@ -107,7 +116,10 @@ async function readRaw(key: string): Promise<RawRead> {
   try {
     const raw = await AsyncStorage.getItem(key);
     if (raw === null) return { status: failedReads.has(key) ? 'error' : 'missing' };
-    noteStored(key, raw);
+    failedReads.delete(key);
+    // Only when nothing is known yet: right after a failed write a read can still
+    // see the text that never reached the disk.
+    if (REVERT_KEYS.has(key) && !lastStored.has(key)) lastStored.set(key, raw);
     return { status: 'ok', raw };
   } catch (e) {
     console.error('[storage] read failed for key:', key, e);
@@ -217,7 +229,11 @@ async function write(key: string, value: unknown): Promise<boolean> {
   return writeRaw(key, json);
 }
 
-async function writeRaw(key: string, json: string): Promise<boolean> {
+function writeRaw(key: string, json: string): Promise<boolean> {
+  return REVERT_KEYS.has(key) ? inKeyQueue(key, () => writeRawNow(key, json)) : writeRawNow(key, json);
+}
+
+async function writeRawNow(key: string, json: string): Promise<boolean> {
   try {
     await AsyncStorage.setItem(key, json);
     noteStored(key, json);

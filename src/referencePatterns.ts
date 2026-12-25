@@ -1,6 +1,6 @@
 // Reference: default text for the lane patterns, by position in the list.
 // Not shown since Nov 15 (the Patterns sub-tab is gone, v2.1 Phase 2), but kept:
-// Marcus's own edits live in the saved REFERENCE blob next to it, and and every
+// Marcus's own edits live in the saved REFERENCE blob next to it, and every
 // backup holds this shape. Never reorder or reword.
 export type PatternEntry = {
   suggestedLine: string;

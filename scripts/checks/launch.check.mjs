@@ -76,8 +76,24 @@ eq(r.ids, null, 'nothing left at all: no seeds a second time');
 disk.failReads.add(K.SESSIONS);
 r = await launch({ ...seeded, [K.SESSIONS]: list(1, 2), [K.SESSIONS_BACKUP]: list(1, 2) });
 eq([r.ids, r.recovered], [[1, 2], true], 'a sessions read that fails: recovered from the shadow');
+eq(alerts[0]?.title, 'Sessions recovered', 'and it says so');
+disk.failReads.add(K.SESSIONS);
+r = await launch({ ...seeded, [K.SESSIONS]: list(3, 1, 2), [K.SESSIONS_BACKUP]: list(1, 2) }, { [MAIN]: backup(3, 1, 2) });
+eq(r.ids, [1, 2, 3], 'a night the shadow missed comes back from the file');
 disk.failReads.add(K.SESSIONS); disk.failReads.add(K.SESSIONS_BACKUP);
 r = await launch({ ...seeded, [K.SESSIONS]: list(1, 2), [K.SESSIONS_BACKUP]: list(1, 2) });
 eq([r.ids, r.recovered], [[1, 2], false], 'neither can be read (locked phone): nothing is written');
+
+// W1: settings / reference / balls gone from the phone, still in the file
+const alive = { [K.SEEDED_FLAG]: 'true', [K.SESSIONS]: list(1), [K.SESSIONS_BACKUP]: list(1) };
+r = await launch(alive, { [MAIN]: backup(1) });
+eq([JSON.parse(store.get(K.SETTINGS)).targetAverage, JSON.parse(store.get(K.REFERENCE)).speedNotes, JSON.parse(store.get(K.BALLS))[0].id, r.recovered], [190, 'n', 'b', true], 'put back from the backup file');
+r = await launch({ ...alive, [K.SETTINGS]: '{"targetAverage":200}', [K.REFERENCE]: '{broken' }, { [MAIN]: backup(1) });
+eq([JSON.parse(store.get(K.SETTINGS)).targetAverage, store.get(K.REFERENCE)], [200, '{broken'], 'never over settings that are there, or text that is broken');
+disk.failReads.add(K.SETTINGS);
+r = await launch({ ...alive, [K.SETTINGS]: '{"targetAverage":200}' }, { [MAIN]: backup(1) });
+eq(store.get(K.SETTINGS), '{"targetAverage":200}', 'never after a failed read');
+r = await launch(alive, { [MAIN]: { text: JSON.stringify({ sessions: [session(1)], balls: [], settings: { seasonStart: null, seasonEnd: null }, reference: {} }), mtime: 5 } });
+eq([store.has(K.SETTINGS), r.recovered], [false, false], 'nothing worth having in the file: nothing written');
 
 done('launch');

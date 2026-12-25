@@ -784,12 +784,13 @@ export default function HistoryPage({ embedded = false }: { embedded?: boolean }
   const writeFreshSessions = useCallback(async (
     change: (fresh: Session[]) => Session[] | null,
     what: string,
-    /** Runs once the change is known to be possible, before it is written. */
+    /** Runs before the fresh read, so nothing slow sits between it and the write. */
     before?: () => Promise<void>,
   ): Promise<boolean> => {
     if (writingRef.current) return false;
     writingRef.current = true;
     try {
+      await before?.();
       const fresh = await readSessionsResult();
       if (fresh.status === 'invalid' || fresh.status === 'error') {
         Alert.alert(
@@ -800,7 +801,6 @@ export default function HistoryPage({ embedded = false }: { embedded?: boolean }
       }
       const next = change(fresh.value);
       if (next === null) return false;
-      await before?.();
       const ok = await writeSessions(next);
       if (!ok) {
         void revertSessionsCache(fresh.value); // keep the in-memory cache = disk

@@ -18,6 +18,7 @@ import { notifyDataChanged } from './dataEvents';
 import { createCoalescer } from './coalesce';
 import { toISODate } from './dates';
 import { keptName, keptCountFromName, contentsOf, wouldLoseSession, type BackupContents } from './backupNames';
+import type { Ball, Session, Settings } from './types';
 
 const BACKUP_FILENAME = 'mBowl-backup.json';
 
@@ -125,6 +126,43 @@ async function finishInterruptedMove(): Promise<void> {
   } catch (e) {
     console.warn('[backup] could not finish an interrupted write', e);
   }
+}
+
+/** Half-written copies left by a kill (W6). At launch, before anything writes.
+ *  The main file's own temp stays: finishInterruptedMove() may need it. */
+export function clearLeftoverTemps(): void {
+  try {
+    const mine = tempFor(backupFile()).name;
+    for (const e of new Directory(Paths.document).list()) {
+      if (e instanceof File && e.name.startsWith(TEMP_PREFIX) && e.name !== mine) e.delete();
+    }
+  } catch (e) {
+    console.warn('[backup] could not clear leftover files', e);
+  }
+}
+
+/** Is there anything in it? (Settings nobody saved are written as two nulls.) */
+function holdsSomething(v: unknown): v is Record<string, unknown> {
+  return isPlainObject(v) && Object.values(v).some((x) => x != null);
+}
+
+/** What the main file holds, for launch recovery: only the parts worth having. */
+export async function mainFileParts(): Promise<{
+  sessions: Session[];
+  balls: Ball[] | null;
+  settings: Settings | null;
+  reference: Record<string, unknown> | null;
+}> {
+  await finishInterruptedMove();
+  const file = backupFile();
+  const p = file.exists ? await readJson(file) : null;
+  const o: Record<string, unknown> = isPlainObject(p) ? p : {};
+  return {
+    sessions: isValidSessionArray(o.sessions) ? o.sessions : [],
+    balls: isBallArray(o.balls) && o.balls.length > 0 ? o.balls : null,
+    settings: holdsSomething(o.settings) ? (o.settings as Settings) : null,
+    reference: holdsSomething(o.reference) ? o.reference : null,
+  };
 }
 
 function backupsDir(): Directory {
@@ -324,16 +362,14 @@ async function tryWriteBackup(): Promise<Outcome> {
       settings: settingsRead.value,
       reference: referenceRead.value,
     };
-    // V1-1: settings and reference have no shadow. If one reads as "never
-    // written" while the file still has it, the file's copy is the last one:
-    // carry it over instead of replacing it with nothing.
-    if ((settingsRead.status === 'missing' || referenceRead.status === 'missing') && file.exists) {
-      const old = await readJson(file);
-      if (isPlainObject(old)) {
-        const kept = (v: unknown) => isPlainObject(v) && Object.keys(v).length > 0;
-        if (settingsRead.status === 'missing' && kept(old.settings)) payload.settings = old.settings;
-        if (referenceRead.status === 'missing' && kept(old.reference)) payload.reference = old.reference;
-      }
+    // V1-1: a key that reads as "never written" while the file still has it: the
+    // file's copy is the last one, so carry it over instead of replacing it with
+    // nothing. (Launch puts it back on the phone, src/launch.ts.)
+    if ([ballsRead, settingsRead, referenceRead].some((r) => r.status === 'missing') && file.exists) {
+      const old = await mainFileParts();
+      if (ballsRead.status === 'missing' && old.balls) payload.balls = old.balls;
+      if (settingsRead.status === 'missing' && old.settings) payload.settings = old.settings;
+      if (referenceRead.status === 'missing' && old.reference) payload.reference = old.reference;
     }
 
     // SDK 58: File.write() is async. Await it so exportBackup() never shares a
@@ -504,9 +540,9 @@ async function restoreFromJson(json: string): Promise<Result> {
 /**
  * What is on the phone right now, straight from storage -- not via the main
  * file, which writeBackup() skips when a read is bad (the very case F12 sends
- * Marcus to Restore for). Always a file that Restore accepts (A1-6): a key that
- * was never saved is empty, not null, and text that won't parse goes to
- * `unreadable`, where it is kept but never restored as live data. Null when
+ * Marcus to Restore for). Restore accepts it whenever it holds sessions (A1-6):
+ * a key that was never saved is empty, not null, and text the app can't use goes
+ * to `unreadable`, where it is kept but never restored as live data. Null when
  * there is nothing on the phone to keep.
  */
 async function phoneSnapshot(note: string): Promise<BackupPayload | null> {
@@ -523,32 +559,33 @@ async function phoneSnapshot(note: string): Promise<BackupPayload | null> {
   if (main.every((k) => raw[k] == null)) return null;
 
   const unreadable: Record<string, string> = {};
-  const parse = (key: string): unknown => {
+  /** The parsed value when the app could use it; the raw text is kept otherwise. */
+  function take<T>(key: string, isValid: (v: unknown) => v is T): T | null {
     const text = raw[key];
     if (text == null) return null;
     try {
-      return JSON.parse(text);
+      const v: unknown = JSON.parse(text);
+      if (isValid(v)) return v;
     } catch {
-      unreadable[key] = text;
-      return null;
+      // kept below
     }
-  };
-  const sessions = parse(KEYS.SESSIONS);
-  const shadow = parse(KEYS.SESSIONS_BACKUP);
-  const balls = parse(KEYS.BALLS);
-  const ballsShadow = parse(KEYS.BALLS_BACKUP);
-  const settings = parse(KEYS.SETTINGS);
-  const reference = parse(KEYS.REFERENCE);
+    if (text !== '[]') unreadable[key] = text;
+    return null;
+  }
+  const sessions = take(KEYS.SESSIONS, isValidSessionArray);
+  const shadow = take(KEYS.SESSIONS_BACKUP, isValidSessionArray);
+  const balls = take(KEYS.BALLS, isBallArray);
+  const ballsShadow = take(KEYS.BALLS_BACKUP, isBallArray);
   return {
     exportedAt: new Date().toISOString(),
     version: 1,
     note,
     // The primary when it was readable; otherwise the shadow.
-    sessions: Array.isArray(sessions) ? sessions : Array.isArray(shadow) ? shadow : [],
+    sessions: sessions ?? shadow ?? [],
     sessionsShadow: shadow,
-    balls: Array.isArray(balls) ? balls : Array.isArray(ballsShadow) ? ballsShadow : [],
-    settings: isPlainObject(settings) ? settings : { seasonStart: null, seasonEnd: null }, // as readSettings()
-    reference: isPlainObject(reference) ? reference : {},
+    balls: balls ?? ballsShadow ?? [],
+    settings: take(KEYS.SETTINGS, isPlainObject) ?? { seasonStart: null, seasonEnd: null }, // as readSettings()
+    reference: take(KEYS.REFERENCE, isPlainObject) ?? {},
     ...(Object.keys(unreadable).length > 0 ? { unreadable } : {}),
   };
 }
