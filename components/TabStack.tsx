@@ -5,9 +5,9 @@ import { Stack } from 'expo-router';
 // the title and each screen's navigation.setOptions({ headerRight }) buttons
 // (the Settings gear) live in this stack's header.
 //
-// Setting headerStyle.backgroundColor keeps today's opaque black bar: it opts
-// out of SDK 58's default transparent Liquid Glass header (content underneath)
-// until the Phase 28 v2 headers land.
+// Setting headerStyle.backgroundColor keeps the opaque black bar: it opts out of
+// SDK 58's default transparent Liquid Glass header (content underneath). Small
+// titles and opaque headers are a decision, not a stopgap (v2.1 D5).
 export default function TabStack({ title }: { title: string }) {
   return (
     <Stack

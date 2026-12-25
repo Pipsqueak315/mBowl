@@ -6,7 +6,7 @@
 **Audit fix lists (closed):** `docs/PHASE28-AUDIT.md` (Nov 11 — M / S / N IDs; pre-league batch M2, S17–S20 shipped `20bfa97`) + `docs/AUDIT-FABLE-NOV14.md` (Nov 14 independent re-audit — F IDs; new MUST F1 backup overwrite). **After-league batch (Nov 17):** Parts A–D built on branch `after-league` (CI green, 3 reviewer passes), **shipped Nov 18** (update group 766e68a8, confirmed good on the Duo Nov 20). Both audits are **closed** (Nov 24): Part E + the leftover NICE items shipped in Phase 31A.
 **Duo roadmap + design spec:** `docs/mBowl-DuoPlan.md` (v1.8) — Phases 25–28, **all complete** (Nov 24). Read the brief's START HERE section first.
 **Phase 28 (v2 redesign):** `docs/mBowl-Phase28-BuildSpec.md` — WP1–WP7 all built and shipped Nov 10 night; v2 tokens + layout/page/live-game helpers in `src/v2/`, shared controls in `components/v2/`, tab pages in `components/pages/`.
-**Phase 31A (Nov 24):** v2 close-out shipped (`684e8eb`, update group f6e4a8ef). **Phase 31B (Nov 24):** Tier 2 shipped (`72936ba`, update group 1c64459a) -- new optional fields (frame `missTag`; game `speed`/`feet`/`target`/`switchFrame`/`switchBall`; session `house`/`condition`/`drill`; ball `resurfacedOn`/`oilExtractedOn`), helpers in `src/extras.ts`, UI in `components/GameExtrasFields.tsx` -- REV35 START HERE. **Phase 30B (Nov 24):** Reference restyle + right-handed content v2 (`src/referenceContent.ts`) + one-time REFERENCE upgrade (`src/referenceUpgrade.ts`, stamp `referenceVersion`), update group 7ac39a2a. **Marcus is right-handed** -- Reference directions depend on it. **Phase 29 (Nov 21) + 30A (Nov 23):** Path to goal + Spare leak (`02db869`, e7cd0dff), then 190 recipe + Leave -> fix + Tilt cost (`492209a`, update group 814db029) on Stats -- REV35 START HERE. **Status (Dec 24):** `master` = **2.0.0 / SDK 58** @ `7527245` (v2.1 Batches 1-4a), live as update group a2b613df (previous: 65139eb1 = Batch 1); every change since the v2 binary has shipped over the air (`ota.yml`, manual dispatch from `master`; history + rollback targets in `docs/ROLLBACK.md`). OTAs reach only 2.0.0 builds (runtime policy `appVersion`); the old phone stays on 1.0.0 as the fallback. Data baseline (export 2026-12-24 21:09Z): 50 sessions / 155 games. **Next:** REV36 → START HERE. Run `npm run check` (CI runs it on every push) before calling anything done.
+**Phase 31A (Nov 24):** v2 close-out shipped (`684e8eb`, update group f6e4a8ef). **Phase 31B (Nov 24):** Tier 2 shipped (`72936ba`, update group 1c64459a) -- new optional fields (frame `missTag`; game `speed`/`feet`/`target`/`switchFrame`/`switchBall`; session `house`/`condition`/`drill`; ball `resurfacedOn`/`oilExtractedOn`), helpers in `src/extras.ts`, UI in `components/GameExtrasFields.tsx` -- REV35 START HERE. **Phase 30B (Nov 24):** Reference restyle + right-handed content v2 (`src/referenceContent.ts`) + one-time REFERENCE upgrade (`src/referenceUpgrade.ts`, stamp `referenceVersion`), update group 7ac39a2a. **Marcus is right-handed** -- Reference directions depend on it. **Phase 29 (Nov 21) + 30A (Nov 23):** Path to goal + Spare leak (`02db869`, e7cd0dff), then 190 recipe + Leave -> fix + Tilt cost (`492209a`, update group 814db029) on Stats -- REV35 START HERE. **v2.1 Phase 1 (built Dec 24, branch `v2.1-phase1`):** everything you see and touch from the Dec 24 audit + the rest of Batch 4 / 5; Level 1, no saved-data path changed. **Phase 2** (backup, drafts, session builder) is stacked on it. Neither ships before Marcus says so. **Status (Dec 24):** `master` = **2.0.0 / SDK 58** @ `7527245` (v2.1 Batches 1-4a), live as update group a2b613df (previous: 65139eb1 = Batch 1); every change since the v2 binary has shipped over the air (`ota.yml`, manual dispatch from `master`; history + rollback targets in `docs/ROLLBACK.md`). OTAs reach only 2.0.0 builds (runtime policy `appVersion`); the old phone stays on 1.0.0 as the fallback. Data baseline (export 2026-12-24 21:09Z): 50 sessions / 155 games. **Next:** REV36 → START HERE. Run `npm run check` (CI runs it on every push) before calling anything done.
 
 ---
 
@@ -56,12 +56,17 @@ This is an **Expo Router** project — NOT bare React Navigation.
 - `app/index.tsx` exists as a redirect to `/(tabs)/log` — required for Expo Go. **There is no `unstable_settings.anchor` in `app/_layout.tsx` — don't add one** (M2, Nov 11: in expo-router 58 the anchor seeds `[(tabs), index]`, and the Redirect then mints a SECOND `(tabs)` on every cold launch; the hidden copy answered Live game taps).
 - **ScalePressable (S17):** the animated `Pressable` IS the box and wraps its children. Never put a Pressable beside a button's label (a tap on the Text never reaches a sibling).
 - **Modals (S20):** every RN `Modal` needs `supportedOrientations={['portrait', 'landscape']}` (the app rotates; RN's default is portrait-only and snaps the app back).
-- **Log form date (S19):** `refreshFormDate()` in `LogPage` keeps an EMPTY form's date/week current on focus / foreground / Settings close — never a date Marcus picked or resumed, 12h floor so a night past midnight keeps its date. Submit has an in-flight guard (`submittingRef`, S18).
+- **Log form date (S19, S10):** the rules are in `src/dates.ts` (`formDateIsStale`, `shouldAskAboutDate`). An EMPTY form moves to today quietly (not before 5 am, so a night past midnight keeps its date). A form or draft with only prep in it (an opponent) ASKS "Use today's date?"; keeping it pins it. A picked date, or a form with anything bowled, never moves. Submit has an in-flight guard (`submittingRef`, S18).
 - React Navigation is included via Expo Router — do NOT reinstall it separately.
 - **SDK 58 vendored-API rule (Nov 11):** Expo Router 58 vendors React Navigation and changed some APIs. Check the vendored source (`expo/expo` branch `sdk-58`, `packages/expo-router/src/react-navigation/...`), not React Navigation's docs. `usePreventRemove`: continue a blocked exit with the callback's `repeat()` (or the returned `disablePrevention()` then navigate) — **never** `navigation.dispatch(data.action)` (loops forever; the Nov 11 game-over hang).
 - **Every exit/guard path gets one on-device run before it counts as done.**
-- **Keyboard (v2.1 P1/P8, Nov 24):** a ScrollView with inputs sets `keyboardShouldPersistTaps="handled"` + `automaticallyAdjustKeyboardInsets` + `keyboardDismissMode="interactive"`. Don't use KeyboardAvoidingView with a hard-coded offset. A tap that opens a sheet / picker / screen or submits calls `Keyboard.dismiss()`. If closing the keyboard can raise a question (the score-override alerts), hold that tap first (`holdForScoreOverride()` in LogPage / EditSessionModal). A tap that unmounts a focused field saves it first (its onBlur may never run). Number pads keep `returnKeyType="done"`: RN draws the Done toolbar from it. Don't add an InputAccessoryView, which replaces that toolbar and only binds one field on Fabric. Name fields: `autoCorrect={false}`.
-- **Labelled text fields:** `components/v2/EditableField` -- the label and the text are one tap target (Reference).
+- **Keyboard (v2.1 P1/P8, Nov 24):** a ScrollView with inputs sets `keyboardShouldPersistTaps="handled"` + `automaticallyAdjustKeyboardInsets` + `keyboardDismissMode="interactive"`. Don't use KeyboardAvoidingView with a hard-coded offset. A tap that opens a sheet / picker / screen or submits calls `Keyboard.dismiss()`. If closing the keyboard can raise a question (the score-override alerts), hold that tap first (`holdForScoreOverride()` in LogPage / EditSessionModal). A tap that unmounts a focused field saves it first (its onBlur may never run). Number pads keep `returnKeyType="done"`: RN draws the Done toolbar from it. Don't add an InputAccessoryView, which replaces that toolbar and only binds one field on Fabric. Name fields: `autoCorrect={false}`. `npm run check` fails a ScrollView with only some of the three props.
+- **Labelled text fields:** `components/v2/EditableField` -- the label and the text are one tap target; `row` = label left, value right, 48pt (Log, Edit, Settings, Your numbers).
+- **Dates (v2.1 P34 / P46):** all date text and week numbers come from `src/dates.ts` (local days). Date rows use `components/v2/DateRow` (native compact picker) and only its `onValueChange`: `onChange` also fires when the calendar is closed without choosing. Ball care keeps the spinner.
+- **Sheets (v2.1 P28):** they follow the finger. Edit: `allowSwipeDismissal={!dirty}`. Settings: always through `components/v2/SettingsSheet` (new `key` per open, saves open fields on every way out, locked while a season is half edited).
+- **Confirms (v2.1 P33):** deleting something = `confirmDestructive()` (`src/confirm.ts`, native action sheet, gives the haptic). Leave guards, Restore and anything whose text must be read stay alerts.
+- **Score and frames belong together (S12, A4-3, A5-9):** a framed game never saves with a blank score (`framedScore()` fills it); re-saving the same throws keeps an overridden score (`sameThrows()`); every frame stat uses `hasFramedScore()`.
+- **Native code (S5):** `npm run check` compares native package versions with `scripts/native-baseline.json`. Never `npm install` / `update` a native package for an OTA. Every Mac build bumps `expo.version`, then `npm run native-baseline`.
 
 ### Windows Machine Constraints
 
@@ -150,7 +155,7 @@ bad:       #FF453A
 
 - Card border radius: 13px
 - Input border radius: 10px
-- **Primary (teal) buttons: capsule** -- the `primaryButton` token in `src/v2/theme.ts` (v2.1 D4, Nov 24)
+- **Primary (teal) buttons: capsule** (`borderRadius: 999`, v2.1 D4). New ones use the `primaryButton` / `primaryButtonText` tokens in `src/v2/theme.ts`; the older ones set the same values themselves
 - Standard card padding: 16px
 - Tab content padding: 16px horizontal
 - Active tab: teal. Inactive: dimmed.
@@ -162,7 +167,7 @@ bad:       #FF453A
 - Game vs session average: +5 or better -> green · within 5 -> orange · below -> red
 - Series: > 550 -> green · >= 500 -> orange · below -> red
 - Overall average: >= 180 -> green · >= 166 -> orange · below -> red
-- Seven Stats grid cells: goal-based bands (green = 190-average level) in `CELL_BANDS`, `components/pages/StatsPage.tsx` — table in REV36. No color below 10 games with frame data.
+- Seven Stats grid cells: goal-based bands (green = 190-average level) in `CELL_BANDS`, `src/bands.ts` (every score / percentage color is there) — table in REV36. No color below 10 games with frame data.
 - Makeable % (aggregate): green >= 80 · orange >= 60 — locked. Split leaves: green >= 40 · orange >= 15 · else grey (never red).
 
 ---
@@ -196,9 +201,9 @@ mBowl/
 ├── components/
 │   ├── pages/
 │   │   ├── LogPage.tsx          — Log page (session form + games + submit + draft + Live game answer)
-│   │   ├── StatsPage.tsx        — Stats page (metrics + CELL_BANDS + charts + leave stats); `embedded` prop
+│   │   ├── StatsPage.tsx        — Stats page (metrics + charts + leave stats); `embedded` prop
 │   │   └── HistoryPage.tsx      — History page (rows + filter + expand/edit/share/delete); `embedded` prop
-│   ├── v2/                      — Phase 28 controls: SegmentedControl, SeasonMenu, FilterHeader, Scorecard, Keypad, SplitPages, SwipeRow, LiveGameButton, LiveGameRailButton, HeaderIconButton, EditableField (v2.1)
+│   ├── v2/                      — Phase 28 controls: SegmentedControl, SeasonMenu, FilterHeader, Scorecard, Keypad, SplitPages, SwipeRow, LiveGameButton, LiveGameRailButton, HeaderIconButton, EditableField, DateRow, StrengthDots, SettingsSheet, PageBoundary (v2.1)
 │   ├── ScalePressable.tsx       — animated press-scale wrapper
 │   ├── SettingsContent.tsx      — Settings modal content (seasons + goals + ball roster + ball care + backup card)
 │   ├── GameExtrasFields.tsx     — Phase 31B: per-game Line · speed · switch rows + "Start here" (Log form + edit sheet)
@@ -209,7 +214,6 @@ mBowl/
 │   ├── PinDeck.tsx              — visual pin deck input component
 │   ├── FrameGrid.tsx            — shared mini-scorecard (compact | full)
 │   ├── TabStack.tsx             — per-tab native stack + header (title, Settings gear via setOptions)
-│   ├── haptic-tab.tsx           — JS tab-bar haptic button: unused since native tabs (haptic now via screenListeners); kept for a JS-tabs fallback
 │   └── ui/
 │       ├── icon-symbol.ios.tsx  — SF Symbol routing (active, do not delete)
 │       └── icon-symbol.tsx      — TS resolution stub; Metro resolves .ios.tsx at runtime
@@ -235,16 +239,23 @@ mBowl/
 │   ├── stats.ts             — v2.1 P41: Stats math (from StatsPage)
 │   ├── coalesce.ts          — v2.1 P13: one job at a time, bursts share a run
 │   ├── backupNames.ts       — v2.1 P13/P14: kept-copy names + what a backup holds
+│   ├── dates.ts             — v2.1 P46: local dates, week numbers, the Log form's date rules
+│   ├── bands.ts             — v2.1: every color rule for scores and percentages
+│   ├── sessionForm.ts       — v2.1 P43: constants shared by the Log form and the Edit sheet
+│   ├── cert.ts              — v2.1 S7: reads when the certificate runs out (notifications.ts sets the reminder)
+│   ├── confirm.ts           — v2.1 P33: the one native delete confirm
+│   ├── draftWarning.ts      — v2.1: one alert when the unfinished session can't be saved
+│   ├── emptyCopy.ts         — v2.1: empty-view text shared by Stats and History
 │   ├── haptics.ts           — v2.1 P7: the one haptics map (select / tap / mark / success / warning)
-│   ├── v2/                  — Phase 28: theme.ts (tokens), layout.ts (useLayoutClass), page.tsx (PageContext, usePageWidth, useSideInsets, usePageVisible, useBleed), motion.ts (animateNextLayout), liveGame.ts
-│   ├── notifications.ts     — SideStore cert reminder (6-day repeating, iOS only)
+│   ├── v2/                  — Phase 28: theme.ts (tokens), layout.ts (useLayoutClass), page.tsx (PageContext, usePageWidth, useSideInsets, usePageVisible), motion.ts (animateNextLayout), liveGame.ts
+│   ├── notifications.ts     — certificate reminder, a day before the real end date (S7)
 │   ├── seeds.js             — 18 historical sessions (ids 1001–1018)
 │   ├── balls.js             — 9-ball roster
 │   └── leaveUtils.js        — leave extraction + named leaves + isSplit (single source of truth)
 ├── scripts/
 │   ├── gen-assets.js        — icon/splash asset generation
 │   ├── phase24-verify.mjs   — Phase 24 season/metric harness (--data <file>, --seeds)
-│   ├── checks/              — npm run check (leaves, seasons, goals, insights, reference, extras, plumbing, scoring, stats, rules + seeds harness) + backup-check + bands
+│   ├── checks/              — npm run check (leaves, seasons, goals, insights, reference, extras, plumbing, scoring, stats, dates, bands, rules, native + seeds harness) + backup-check + bands
 │   ├── mac-build.sh         — Mac build helper: setup + open Xcode, then `package` → .ipa → iCloud/GitHub (signing stays in Xcode)
 │   └── ship-ota.mjs         — npm run ship:ota — the only hand-run OTA path
 ├── .claude/                 — hooks, skills (/feature /ship /audit /backup-check), reviewer agent

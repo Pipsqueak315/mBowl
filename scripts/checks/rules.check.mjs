@@ -42,6 +42,21 @@ for (const file of files) {
   // 3. Dark mode only — no light-mode branches.
   check(!/useColorScheme\s*\(\s*\)\s*===?\s*['"]light['"]/.test(src), `no light-mode branch in ${r}`);
 
+  // 3b. Haptics only through src/haptics.ts (v2.1 P7).
+  if (r !== 'src/haptics.ts') check(!/from 'expo-haptics'/.test(src), `haptics go through src/haptics.ts in ${r}`);
+
+  // 3c. Every RN Modal follows the rotation (S20).
+  for (const m of src.matchAll(/<Modal\b[\s\S]*?>\n/g)) {
+    check(m[0].includes("supportedOrientations={['portrait', 'landscape']}"), `a Modal in ${r} sets supportedOrientations`);
+  }
+
+  // 3d. A ScrollView that sets one keyboard prop sets all three.
+  // (PatternsTab is hidden: it is gone once its defaults move, v2.1 Phase 2.)
+  if (r !== 'components/PatternsTab.tsx') for (const m of src.matchAll(/<ScrollView\b[\s\S]*?>\n/g)) {
+    const has = ['keyboardShouldPersistTaps="handled"', 'automaticallyAdjustKeyboardInsets', 'keyboardDismissMode="interactive"'].filter((p) => m[0].includes(p));
+    check(has.length === 0 || has.length === 3, `a ScrollView in ${r} has all three keyboard props`, `only ${has.join(', ')}`);
+  }
+
   // 4. AsyncStorage is the only storage.
   check(!/expo-sqlite|react-native-mmkv|realm/.test(src), `AsyncStorage only in ${r}`);
 }

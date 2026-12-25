@@ -106,9 +106,9 @@ export type Settings = {
   targetAverage?: number | null;
   targetSeries?: number | null;
   // Phase 24, additive. Absent on legacy blobs — synthesized read-time from
-  // DEFAULT_SEASONS by getSeasons(). seasonStart/seasonEnd are left in place and
-  // remain the source of truth for week auto-suggest (log.tsx). Never
-  // persisted on read: mbowl_settings_v1 has no shadow key.
+  // DEFAULT_SEASONS by getSeasons(). seasonStart / seasonEnd are left in place;
+  // the week suggestion only falls back to seasonStart for a date before every
+  // season (weekFor in src/dates.ts). Never persisted on read: mbowl_settings_v1 has no shadow key.
   seasons?: Season[];
 };
 

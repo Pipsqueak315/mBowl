@@ -26,7 +26,6 @@ export function frameKind(f: MaybeFrame): FrameKind | null {
   return t[1] === '/' ? 'spare' : 'open';
 }
 
-export const frameIsStrike = (f: MaybeFrame): boolean => frameKind(f) === 'strike';
 export const frameIsOpen = (f: MaybeFrame): boolean => frameKind(f) === 'open';
 export const frameIsMark = (f: MaybeFrame): boolean => {
   const k = frameKind(f);

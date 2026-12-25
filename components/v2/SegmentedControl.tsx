@@ -8,7 +8,7 @@
 // horizontal ScrollView -- a nested scroll steals small finger movements as
 // scrolls and cancels the tap. Segments flex to fill the track instead.
 import { View, Text, Pressable, StyleSheet } from 'react-native';
-import * as Haptics from 'expo-haptics';
+import { haptic } from '@/src/haptics';
 import { color, radius } from '@/src/v2/theme';
 
 export type Segment<K extends string> = { key: K; label: string };
@@ -38,7 +38,7 @@ export default function SegmentedControl<K extends string>({
             ]}
             onPress={() => {
               if (selected) return;
-              Haptics.selectionAsync();
+              haptic.select();
               onChange(s.key);
             }}
             accessibilityRole="tab"

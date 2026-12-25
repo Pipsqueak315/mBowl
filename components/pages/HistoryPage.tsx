@@ -44,10 +44,6 @@ import { color } from '@/src/v2/theme';
 import { filterSessions, ALL_TIME, type SeasonSelection, type TypeFilter } from '@/src/sessionFilter';
 import { getSeasons, currentSeason, resolveSeasonRanges, seasonForDate } from '@/src/seasons';
 
-// History's session-type filter is the shared TypeFilter. The season selector
-// is wired in Part 4; until then History calls filterSessions with ALL_TIME —
-// type-only, identical to the pre-Part-0 inline filter.
-type FilterType = TypeFilter;
 
 /** iOS system blue (dark) for the neutral swipe action. */
 const SWIPE_EDIT = '#0A84FF';
@@ -572,7 +568,7 @@ function drillLine(s: Session): string {
 
 export default function HistoryPage({ embedded = false }: { embedded?: boolean }) {
   const [sessions, setSessions] = useState<Session[]>([]);
-  const [filter, setFilter] = useState<FilterType>('all');
+  const [filter, setFilter] = useState<TypeFilter>('all');
   const [settings, setSettings] = useState<Settings>({});
   // Season selection — non-persistent, reset to the current season each focus
   // (matching Stats), except when coming back from our own Edit Frames round
