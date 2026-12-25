@@ -71,4 +71,13 @@ eq([JSON.parse(store.get(K.BALLS))[0].id, r.recovered], ['x', true], 'balls reco
 r = await launch({ ...seeded });
 eq(r.ids, null, 'nothing left at all: no seeds a second time');
 
+
+// A1-2: sessions that can't be read are recovered from the shadow, not left empty
+disk.failReads.add(K.SESSIONS);
+r = await launch({ ...seeded, [K.SESSIONS]: list(1, 2), [K.SESSIONS_BACKUP]: list(1, 2) });
+eq([r.ids, r.recovered], [[1, 2], true], 'a sessions read that fails: recovered from the shadow');
+disk.failReads.add(K.SESSIONS); disk.failReads.add(K.SESSIONS_BACKUP);
+r = await launch({ ...seeded, [K.SESSIONS]: list(1, 2), [K.SESSIONS_BACKUP]: list(1, 2) });
+eq([r.ids, r.recovered], [[1, 2], false], 'neither can be read (locked phone): nothing is written');
+
 done('launch');

@@ -3,7 +3,7 @@
 //   1. First launch ever: restore from a backup file on the phone, or seed.
 //   2. Every launch: a sessions / balls key that reads back empty is recovered
 //      from its shadow copy.
-// Nothing here may write over data it could not read.
+// Nothing here may write over data it could not read, except from its own shadow copy.
 import { Alert } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
@@ -68,7 +68,7 @@ export async function initStorage(): Promise<LaunchResult> {
         // Skip the launch backup: the main file is the good copy.
         Alert.alert(
           "Couldn't finish restoring",
-          'mBowl found your backup file but the phone could not finish writing it (storage may be full). Free up space, then open Settings → Restore from Backup. Nothing was overwritten.'
+          'mBowl found your backup file but the phone could not finish writing it (storage may be full). Free up space, then open Settings → Restore from backup. Nothing was overwritten.'
         );
         return { skipBackup: true, recovered };
       }
@@ -120,7 +120,10 @@ export async function initStorage(): Promise<LaunchResult> {
   // Steps 3 & 4: Restore check
   // Sessions
   const sessionsRead = await readSessionsResult();
-  if (sessionsRead.status !== 'error' && sessionsRead.value.length === 0) {
+  // Also when the read FAILED (A1-2): a failed read stays failed for this whole
+  // run now, so a sessions file that can never be read again would otherwise
+  // never be recovered. The shadow holds the same data, written right after it.
+  if (sessionsRead.value.length === 0) {
     try {
       const raw = await AsyncStorage.getItem(KEYS.SESSIONS_BACKUP);
       if (raw) {
@@ -137,7 +140,7 @@ export async function initStorage(): Promise<LaunchResult> {
 
   // Balls
   const ballsRead = await readBallsResult();
-  if (ballsRead.status !== 'error' && ballsRead.value.length === 0) {
+  if (ballsRead.value.length === 0) {
     try {
       const raw = await AsyncStorage.getItem(KEYS.BALLS_BACKUP);
       if (raw) {

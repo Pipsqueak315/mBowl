@@ -27,7 +27,7 @@ import { haptic } from '@/src/haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { readSessions, readSessionsResult, writeSessions, revertSessionsCache, readSettings, KEYS } from '@/src/storage';
-import { writeBackup } from '@/src/backup';
+import { keepCopyBeforeEdit, writeBackup } from '@/src/backup';
 import { calcFrameStats } from '@/src/stats';
 import { scoreColor, seriesColor } from '@/src/bands';
 import { formatShortDate, todayISO } from '@/src/dates';
@@ -784,6 +784,8 @@ export default function HistoryPage({ embedded = false }: { embedded?: boolean }
   const writeFreshSessions = useCallback(async (
     change: (fresh: Session[]) => Session[] | null,
     what: string,
+    /** Runs once the change is known to be possible, before it is written. */
+    before?: () => Promise<void>,
   ): Promise<boolean> => {
     if (writingRef.current) return false;
     writingRef.current = true;
@@ -798,6 +800,7 @@ export default function HistoryPage({ embedded = false }: { embedded?: boolean }
       }
       const next = change(fresh.value);
       if (next === null) return false;
+      await before?.();
       const ok = await writeSessions(next);
       if (!ok) {
         void revertSessionsCache(fresh.value); // keep the in-memory cache = disk
@@ -845,7 +848,7 @@ export default function HistoryPage({ embedded = false }: { embedded?: boolean }
         return null;
       }
       return fresh.map(s => s.id === updated.id ? (updated as Session) : s);
-    }, 'save changes');
+    }, 'save changes', () => keepCopyBeforeEdit(updated.id)); // V3-1
     // On failure the sheet stays open with the edits, so nothing typed is lost.
     if (!saved) return;
     haptic.success(); // v2.1 P7: after the write landed

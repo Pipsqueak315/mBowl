@@ -3,6 +3,7 @@
 import { check, eq, done } from './lib.mjs';
 import { store, control as disk } from './stubs/async-storage.mjs';
 import { files, control as fs } from './stubs/file-system.mjs';
+import { shared } from './stubs/empty.mjs';
 import { appStateListeners } from './stubs/react-native.mjs';
 import * as S from '../../src/storage.ts';
 import * as B from '../../src/backup.ts';
@@ -194,6 +195,138 @@ eq((await phone()).length, 2, 'the unsaved value is what a read sees');
 await S.revertSessionsCache(onDisk);
 eq(await phone(), [1], 'revertSessionsCache puts the saved sessions back');
 eq(JSON.parse(store.get(S.KEYS.SESSIONS)).length, 1, 'and nothing else was written');
+
+// --- v2.1 Phase 2: writes that fail ---
+const asJson = (v) => JSON.stringify(v);
+const fresh = async (n = 2) => {
+  store.clear(); files.clear(); disk.dropped.clear(); shared.length = 0;
+  await S.writeSessions(Array.from({ length: n }, (_, i) => session(i + 1)));
+  await S.writeBalls([{ id: 'x', name: 'X', short: 'X', strength: 1, active: true }]);
+  await S.writeSettings({ targetAverage: 190 });
+  await S.writeReference({ speedNotes: 'n' });
+  await B.writeBackup();
+};
+const strays = () => [...files.keys()].filter((p) => p.endsWith('.tmp'));
+
+// S2: a full disk never damages the main file, and Export says so
+await fresh();
+const good = files.get(MAIN).text;
+fs.failWrite = true;
+await S.writeSettings({ targetAverage: 191 });
+await B.writeBackup();
+check(files.get(MAIN).text === good, 'disk full: the old backup is still whole');
+eq(strays(), [], 'and no half-written file is left');
+let out = await B.exportBackup();
+eq([out.success, shared.length], [false, 0], 'Export stops instead of sharing the old file');
+fs.failWrite = false;
+eq([(await B.exportBackup()).success, shared.length], [true, 1], 'with space again, Export shares');
+eq(main().settings.targetAverage, 191, 'a file with the latest change in it');
+// killed between "remove the old one" and "move the new one"
+fs.failMove = true;
+await S.writeSettings({ targetAverage: 192 });
+await B.writeBackup();
+fs.failMove = false;
+check(!files.has(MAIN) && strays().length === 1, '(the main file is gone, the new one is complete)');
+eq((await B.inspectBackupFile()).summary?.sessions, 2, 'the interrupted move is finished on the next look');
+eq([main().settings.targetAverage, strays().length], [192, 0], 'with the newer data');
+// a refused refresh: offer the old one, by name
+store.set(S.KEYS.REFERENCE, '{broken');
+out = await B.exportBackup();
+eq([out.success, out.why, out.old?.sessions, shared.length], [false, 'unreadable', 2, 1], 'unreadable data: Export asks first');
+eq([(await B.exportBackup(true)).success, shared.length], [true, 2], 'the old one goes out only when asked for');
+await fresh();
+await S.writeSessions([]);
+eq((await B.exportBackup()).why, 'empty', 'no sessions on the phone: a different reason');
+
+// A1-5: a copy before a restore that can't be written stops it and leaves nothing
+await fresh(3);
+fs.failWrite = true;
+eq((await B.restoreFromPickedJson(pretty)).success, false, 'no copy first = no restore');
+fs.failWrite = false;
+eq([(await phone()).length, kept(), strays()], [3, [], []], 'nothing changed, no broken copy left');
+
+// A1-6: that copy can always be restored
+await fresh();
+store.delete(S.KEYS.SETTINGS); store.delete(S.KEYS.REFERENCE); store.set(S.KEYS.BALLS, '{broken');
+eq((await B.restoreFromPickedJson(pretty)).success, true, 'restore over a damaged phone');
+const beforeRestore = files.get([...files.keys()].find((p) => p.includes('before-restore'))).text;
+eq(JSON.parse(beforeRestore).unreadable, { [S.KEYS.BALLS]: '{broken' }, 'the unreadable text is kept, apart');
+eq((await B.restoreFromPickedJson(beforeRestore)).success, true, 'and the copy itself restores');
+eq([await phone(), (await S.readBalls())[0].id], [[1, 2], 'x'], 'sessions back, balls from the shadow');
+
+// V3-1: a copy before an edit
+await fresh();
+const edits = () => [...files.keys()].filter((p) => p.includes('mBowl-edit-'));
+await B.keepCopyBeforeEdit(2);
+await S.writeSessions([session(1), session(2), session(3)]);
+await B.keepCopyBeforeEdit(2);
+eq(edits().length, 1, 'one copy per session per day');
+eq(JSON.parse(files.get(edits()[0]).text).sessions.length, 2, 'the first one, from before the change');
+await B.keepCopyBeforeEdit(12);
+eq(edits().length, 2, 'session 12 is not session 2');
+eq('summary' in B.summarizeBackup(files.get(edits()[0]).text), true, 'Restore from file accepts it');
+fs.failWrite = true;
+await B.keepCopyBeforeEdit(99);
+fs.failWrite = false;
+eq(edits().length, 2, 'no room for a copy: no broken copy, and no error');
+for (let i = 100; i < 115; i++) await B.keepCopyBeforeEdit(i);
+eq(edits().length, 10, 'only the newest 10 stay');
+const racing = B.writeBackup();
+await B.keepCopyBeforeEdit(500);
+await racing;
+eq([main().sessions.length, strays().length], [3, 0], 'a copy and the backup can be written at once');
+
+// A1-2: a read that failed stays failed until there is something to read
+await fresh();
+disk.failReads.add(S.KEYS.SETTINGS);
+eq((await S.readSettingsResult()).status, 'error', 'a read that throws is an error');
+eq((await S.readSettingsResult()).status, 'error', 'and still is when iOS then says "missing"');
+const whole = files.get(MAIN).text;
+await B.writeBackup();
+check(files.get(MAIN).text === whole, 'so the backup file is left alone');
+disk.dropped.clear();
+eq((await S.readSettingsResult()).status, 'ok', 'readable again = fine again');
+disk.failReads.add(S.KEYS.SETTINGS);
+await S.readSettings();
+await S.writeSettings({ targetAverage: 1 });
+eq((await S.readSettingsResult()).status, 'ok', 'a write clears it too');
+eq((await S.readFramesInProgress()), null, '(an ordinary missing key is still just missing)');
+eq(await S.draftKeyState(), 'missing', 'the same for the draft');
+
+// V1-1: settings / reference gone from the phone, still in the file
+await fresh();
+store.delete(S.KEYS.REFERENCE); store.delete(S.KEYS.SETTINGS);
+await S.writeSessions([session(1), session(2), session(3)]);
+await B.writeBackup();
+eq([main().sessions.length, main().reference, main().settings.targetAverage], [3, { speedNotes: 'n' }, 190], 'the file keeps the last copy of both');
+
+// A7-8: after a failed write the app reads what is on disk
+await fresh();
+await S.writeSettings({ targetAverage: 195 }); // saved, and never read since
+const realSet = store.set.bind(store);
+let full = true;
+store.set = (k, v) => { realSet(k, v); if (full && k === S.KEYS.SETTINGS) { full = false; throw new Error('disk full'); } return store; };
+eq(await S.writeSettings({ targetAverage: 250 }), false, 'the write fails, though iOS remembers the value');
+eq((await S.readSettings()).targetAverage, 195, 'the last value that WAS saved is back, not an older one');
+delete store.set;
+
+// A1-4: a call that lands between two runs joins the waiting one
+for (let ticks = 0; ticks < 6; ticks++) {
+  let active = 0; let most = 0; let hook = null;
+  const job = createCoalescer(async () => {
+    most = Math.max(most, ++active);
+    await wait(3);
+    active--;
+    // Call again a few microtasks after this run ended.
+    let p = Promise.resolve();
+    for (let i = 0; i <= ticks; i++) p = p.then(() => {});
+    void p.then(() => { const h = hook; hook = null; h?.(); });
+  }, 20);
+  hook = () => void job.run();
+  void job.run(); void job.run();
+  await wait(30);
+  eq(most, 1, `never two at once (${ticks})`);
+}
 
 // --- coalescer ---
 let runs = 0;

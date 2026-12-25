@@ -162,7 +162,7 @@ Installing over the existing app keeps its data; this is only for a phone withou
 1. Before anything else, keep an exported backup somewhere off the phone (iCloud Drive).
 2. Install, open mBowl once, and wait about 30 seconds so it downloads the latest update.
 3. Swipe it closed and reopen it, twice. Settings shows the version and update at the bottom.
-4. **Then** Settings → Restore from File… and pick the backup.
+4. **Then** Settings → Restore from file… and pick the backup.
 
 Never copy a backup into the mBowl folder before the first launch.
 
@@ -197,4 +197,4 @@ If LocalDevVPN shows a StosVPN error, use the iloader PC method instead.
 | AirDrop sends IPA as app install instead of file | Use iCloud Drive → Documents transfer instead |
 | "AFC unable to manage files" error in SideStore | Pairing file issue — in iloader, use "Manage Pairing File" → place pairing file next to SideStore |
 | StosVPN error when refreshing SideStore cert | Use iloader from PC to refresh instead of SideStore on iPhone |
-| mBowl data missing after reinstall | Follow "Fresh install" above: open and reopen the app first, then Settings → Restore from File…. Older copies are in On My iPhone → mBowl → Backups (there is no iCloud sync) |
+| mBowl data missing after reinstall | Follow "Fresh install" above: open and reopen the app first, then Settings → Restore from file…. Older copies are in On My iPhone → mBowl → Backups (there is no iCloud sync) |

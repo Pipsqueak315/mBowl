@@ -10,11 +10,13 @@ import {
   isValidSessionArray,
   isBallArray,
   isPlainObject,
+  noteStored,
   KEYS,
 } from './storage';
 import { AppState } from 'react-native';
 import { notifyDataChanged } from './dataEvents';
 import { createCoalescer } from './coalesce';
+import { toISODate } from './dates';
 import { keptName, keptCountFromName, contentsOf, wouldLoseSession, type BackupContents } from './backupNames';
 
 const BACKUP_FILENAME = 'mBowl-backup.json';
@@ -25,12 +27,17 @@ const BACKUP_FILENAME = 'mBowl-backup.json';
 //                               that would have dropped a session id (a delete,
 //                               a seeded phone, an imported older export).
 //   mBowl-daily-<day>.json   -- the file as it was before the first overwrite of
-//                               each calendar day (undo for a bad edit).
+//                               each calendar day.
+//   mBowl-edit-<stamp>-n<sessions>-<id>.json -- everything as it was right before
+//                               a session was edited in History (V3-1: undo for a
+//                               bad edit), at most one per session per day.
 // Names sort by time, so pruning keeps the newest N by name.
 const BACKUPS_DIR = 'Backups';
 const KEPT_PREFIX = 'mBowl-kept-';
 const DAILY_PREFIX = 'mBowl-daily-';
+const EDIT_PREFIX = 'mBowl-edit-';
 const KEEP_KEPT = 10;
+const KEEP_EDIT = 10;
 const KEEP_DAILY = 7;
 
 export type BackupPayload = {
@@ -40,6 +47,10 @@ export type BackupPayload = {
   balls: unknown;
   settings: unknown;
   reference: unknown;
+  // Snapshots made on the phone only (phoneSnapshot); Restore ignores these.
+  note?: string;
+  sessionsShadow?: unknown;
+  unreadable?: Record<string, string>;
 };
 
 export type BackupSummary = {
@@ -58,16 +69,62 @@ function pad(n: number): string {
   return String(n).padStart(2, '0');
 }
 
-function dayStamp(d: Date): string {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
 function timeStamp(d: Date): string {
-  return `${dayStamp(d)}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  return `${toISODate(d)}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 }
 
 function backupFile(): File {
   return new File(Paths.document, BACKUP_FILENAME);
+}
+
+// S2 / A1-5 (v2.1 Phase 2): File.write() empties the file first, so a full disk or
+// a kill in the middle left a cut-off file -- as the ONLY main backup, or as a
+// kept copy that pruning then protected by its name. New text now goes to a
+// temp file and is moved over the target once it is complete. The temp name
+// must not start like a kept / daily / edit copy. One per target: a copy before
+// an edit and the backup job can be writing at the same time.
+const TEMP_PREFIX = 'mBowl-writing-';
+
+function tempFor(target: File): File {
+  return new File(Paths.document, `${TEMP_PREFIX}${target.name}.tmp`);
+}
+
+let mainWrites = 0; // writes of the main file under way
+
+async function writeWhole(target: File, text: string): Promise<void> {
+  const temp = tempFor(target);
+  const isMain = target.name === BACKUP_FILENAME;
+  if (isMain) mainWrites++;
+  try {
+    try {
+      await temp.write(text);
+    } catch (e) {
+      try {
+        temp.delete();
+      } catch {
+        // nothing there, or still locked: the next write starts over
+      }
+      throw e;
+    }
+    await temp.move(target, { overwrite: true });
+  } finally {
+    if (isMain) mainWrites--;
+  }
+}
+
+/** move(overwrite) removes the old file, then moves the new one. Killed exactly
+ *  in between, the main file is gone and the complete new one is the temp file:
+ *  finish the move. Best effort. */
+async function finishInterruptedMove(): Promise<void> {
+  if (mainWrites > 0) return; // not interrupted, still going
+  try {
+    const main = backupFile();
+    const temp = tempFor(main);
+    if (main.exists || !temp.exists) return;
+    if (contentsOf(await readJson(temp)).count > 0) await temp.move(main);
+  } catch (e) {
+    console.warn('[backup] could not finish an interrupted write', e);
+  }
 }
 
 function backupsDir(): Directory {
@@ -170,7 +227,7 @@ async function preserveBeforeOverwrite(
     }
   }
 
-  const daily = new File(dir, `${DAILY_PREFIX}${dayStamp(now)}.json`);
+  const daily = new File(dir, `${DAILY_PREFIX}${toISODate(now)}.json`);
   if (!daily.exists) {
     try {
       await file.copy(daily);
@@ -205,8 +262,19 @@ AppState.addEventListener('change', (state) => {
   if (state === 'background' || state === 'inactive') void backupJob.flush();
 });
 
+/** How the last finished write went. 'unreadable' (a read was bad) and
+ *  'empty' (the phone has no sessions, the file does) = refused on purpose: the
+ *  old file stands. */
+type Outcome = 'written' | 'unreadable' | 'empty' | 'failed';
+let lastOutcome: Outcome = 'failed';
+
 async function writeBackupNow(): Promise<void> {
+  lastOutcome = await tryWriteBackup();
+}
+
+async function tryWriteBackup(): Promise<Outcome> {
   try {
+    await finishInterruptedMove();
     const [sessionsRead, ballsRead, settingsRead, referenceRead] = await Promise.all([
       readSessionsResult(),
       readBallsResult(),
@@ -230,7 +298,7 @@ async function writeBackupNow(): Promise<void> {
         settings: settingsRead.status,
         reference: referenceRead.status,
       });
-      return;
+      return 'unreadable';
     }
 
     const file = backupFile();
@@ -242,11 +310,11 @@ async function writeBackupNow(): Promise<void> {
     // doesn't propagate to the file.
     if (sessionsRead.value.length === 0 && existing.count > 0) {
       console.warn('[backup] skipped — refusing to overwrite a populated backup with zero sessions');
-      return;
+      return 'empty';
     }
 
     const liveIds = new Set(sessionsRead.value.map(s => String(s.id)));
-    if (!(await preserveBeforeOverwrite(file, existing, liveIds))) return;
+    if (!(await preserveBeforeOverwrite(file, existing, liveIds))) return 'failed';
 
     const payload: BackupPayload = {
       exportedAt: new Date().toISOString(),
@@ -256,19 +324,32 @@ async function writeBackupNow(): Promise<void> {
       settings: settingsRead.value,
       reference: referenceRead.value,
     };
+    // V1-1: settings and reference have no shadow. If one reads as "never
+    // written" while the file still has it, the file's copy is the last one:
+    // carry it over instead of replacing it with nothing.
+    if ((settingsRead.status === 'missing' || referenceRead.status === 'missing') && file.exists) {
+      const old = await readJson(file);
+      if (isPlainObject(old)) {
+        const kept = (v: unknown) => isPlainObject(v) && Object.keys(v).length > 0;
+        if (settingsRead.status === 'missing' && kept(old.settings)) payload.settings = old.settings;
+        if (referenceRead.status === 'missing' && kept(old.reference)) payload.reference = old.reference;
+      }
+    }
 
     // SDK 58: File.write() is async. Await it so exportBackup() never shares a
     // half-written file and a failed write lands in the catch below.
     // v2.1 P13: compact JSON -- about a quarter of the pretty-printed size.
     // Restore, backup-check and the pickers read either form.
     lastWritten = null; // unknown until the write has landed
-    await file.write(JSON.stringify(payload));
+    await writeWhole(file, JSON.stringify(payload));
     const mtime = file.lastModified;
     if (typeof mtime === 'number') {
       lastWritten = { mtime, size: file.size, contents: contentsOf(payload) };
     }
+    return 'written';
   } catch (e) {
     console.error('[backup] writeBackup failed', e);
+    return 'failed';
   }
 }
 
@@ -277,14 +358,32 @@ async function writeBackupNow(): Promise<void> {
  * to the iOS share sheet (Save to Files, AirDrop, Mail…). Gets the backup out
  * of the app sandbox without the Files-app dance.
  *
- * writeBackup()'s S9 guards still apply — if the refresh is skipped because a
- * read failed, the previous on-disk backup is what gets shared, never an empty
- * one. Uses expo-sharing, already in the binary (History share), so OTA-safe.
+ * S2 (v2.1 Phase 2): Export is what every risky update is checked against, so it
+ * never passes an old or broken file off as today's. A refresh that failed
+ * stops here. One that was refused (a saved key can't be read, writeBackup's S9
+ * guards) comes back as `old` + `why`: the caller says what that file is and may call
+ * again with `shareOld`. Uses expo-sharing, already in the binary.
  */
-export async function exportBackup(): Promise<Result> {
+export type ExportResult = Result & { old?: BackupSummary; why?: 'unreadable' | 'empty' };
+
+export async function exportBackup(shareOld = false): Promise<ExportResult> {
   try {
-    await writeBackup();
     const file = backupFile();
+    if (!shareOld) {
+      await writeBackup();
+      const outcome = lastOutcome as Outcome; // set by the run just awaited
+      if (outcome === 'failed') {
+        return {
+          success: false,
+          error: 'The phone could not write a new backup (storage may be full), so nothing was shared. Free up some space and try again.',
+        };
+      }
+      if (outcome !== 'written') {
+        const found = await inspectBackupFile();
+        if ('error' in found) return { success: false, error: 'Some of your saved data could not be read, and there is no earlier backup on this phone. Relaunch mBowl and try again.' };
+        return { success: false, old: found.summary, why: outcome };
+      }
+    }
     if (!file.exists) {
       return { success: false, error: 'No backup file could be created.' };
     }
@@ -354,6 +453,7 @@ export function summarizeBackup(json: string): { summary: BackupSummary } | { er
  *  Restore question. Read-only. */
 export async function inspectBackupFile(): Promise<{ summary: BackupSummary } | { error: string }> {
   try {
+    await finishInterruptedMove();
     const file = backupFile();
     if (!file.exists) return { error: 'There is no automatic backup on this phone yet.' };
     return summarizeBackup(await file.text());
@@ -377,16 +477,19 @@ async function restoreFromJson(json: string): Promise<Result> {
   // otherwise "recover" the wrong data right after a restore.
   const sessionsJson = JSON.stringify(payload.sessions);
   const ballsJson = JSON.stringify(payload.balls);
+  const pairs: [string, string][] = [
+    [KEYS.SESSIONS, sessionsJson],
+    [KEYS.SESSIONS_BACKUP, sessionsJson],
+    [KEYS.BALLS, ballsJson],
+    [KEYS.BALLS_BACKUP, ballsJson],
+    [KEYS.SETTINGS, JSON.stringify(payload.settings)],
+    [KEYS.REFERENCE, JSON.stringify(payload.reference)],
+  ];
   try {
-    await AsyncStorage.multiSet([
-      [KEYS.SESSIONS, sessionsJson],
-      [KEYS.SESSIONS_BACKUP, sessionsJson],
-      [KEYS.BALLS, ballsJson],
-      [KEYS.BALLS_BACKUP, ballsJson],
-      [KEYS.SETTINGS, JSON.stringify(payload.settings)],
-      [KEYS.REFERENCE, JSON.stringify(payload.reference)],
-    ]);
+    await AsyncStorage.multiSet(pairs);
+    pairs.forEach(([key, text]) => noteStored(key, text));
   } catch (e) {
+    pairs.forEach(([key]) => noteStored(key, null)); // some landed, some didn't
     console.error('[backup] restore write failed', e);
     // F13: say what a partial failure means instead of a generic error.
     return {
@@ -399,59 +502,101 @@ async function restoreFromJson(json: string): Promise<Result> {
 }
 
 /**
+ * What is on the phone right now, straight from storage -- not via the main
+ * file, which writeBackup() skips when a read is bad (the very case F12 sends
+ * Marcus to Restore for). Always a file that Restore accepts (A1-6): a key that
+ * was never saved is empty, not null, and text that won't parse goes to
+ * `unreadable`, where it is kept but never restored as live data. Null when
+ * there is nothing on the phone to keep.
+ */
+async function phoneSnapshot(note: string): Promise<BackupPayload | null> {
+  const pairs = await AsyncStorage.multiGet([
+    KEYS.SESSIONS,
+    KEYS.SESSIONS_BACKUP,
+    KEYS.BALLS,
+    KEYS.BALLS_BACKUP,
+    KEYS.SETTINGS,
+    KEYS.REFERENCE,
+  ]);
+  const raw = Object.fromEntries(pairs) as Record<string, string | null>;
+  const main = [KEYS.SESSIONS, KEYS.SESSIONS_BACKUP, KEYS.BALLS, KEYS.SETTINGS, KEYS.REFERENCE];
+  if (main.every((k) => raw[k] == null)) return null;
+
+  const unreadable: Record<string, string> = {};
+  const parse = (key: string): unknown => {
+    const text = raw[key];
+    if (text == null) return null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      unreadable[key] = text;
+      return null;
+    }
+  };
+  const sessions = parse(KEYS.SESSIONS);
+  const shadow = parse(KEYS.SESSIONS_BACKUP);
+  const balls = parse(KEYS.BALLS);
+  const ballsShadow = parse(KEYS.BALLS_BACKUP);
+  const settings = parse(KEYS.SETTINGS);
+  const reference = parse(KEYS.REFERENCE);
+  return {
+    exportedAt: new Date().toISOString(),
+    version: 1,
+    note,
+    // The primary when it was readable; otherwise the shadow.
+    sessions: Array.isArray(sessions) ? sessions : Array.isArray(shadow) ? shadow : [],
+    sessionsShadow: shadow,
+    balls: Array.isArray(balls) ? balls : Array.isArray(ballsShadow) ? ballsShadow : [],
+    settings: isPlainObject(settings) ? settings : { seasonStart: null, seasonEnd: null }, // as readSettings()
+    reference: isPlainObject(reference) ? reference : {},
+    ...(Object.keys(unreadable).length > 0 ? { unreadable } : {}),
+  };
+}
+
+/**
  * Review fix (Nov 15): before ANY restore, save what's on the phone right now
- * to Backups/mBowl-kept-<stamp>-before-restore.json, straight from storage --
- * not via the main file, which writeBackup() skips when a read is bad (the
- * very case F12 sends Marcus to Restore for). A value that won't parse is kept
- * as its raw text, so nothing is lost even if it can't be restored as-is.
- * Returns false when the copy couldn't be written; the restore then stops.
+ * to Backups/mBowl-kept-<stamp>-n<sessions>-before-restore.json. Returns false
+ * when the copy couldn't be written; the restore then stops.
  */
 async function keepCurrentState(): Promise<boolean> {
   try {
-    const pairs = await AsyncStorage.multiGet([
-      KEYS.SESSIONS,
-      KEYS.SESSIONS_BACKUP,
-      KEYS.BALLS,
-      KEYS.BALLS_BACKUP,
-      KEYS.SETTINGS,
-      KEYS.REFERENCE,
-    ]);
-    const raw = Object.fromEntries(pairs) as Record<string, string | null>;
-    const parse = (s: string | null | undefined): unknown => {
-      if (s == null) return null;
-      try {
-        return JSON.parse(s);
-      } catch {
-        return { unparsedRawText: s };
-      }
-    };
-    const sessions = parse(raw[KEYS.SESSIONS]);
-    const shadow = parse(raw[KEYS.SESSIONS_BACKUP]);
-    if (sessions == null && shadow == null && raw[KEYS.BALLS] == null && raw[KEYS.SETTINGS] == null && raw[KEYS.REFERENCE] == null) {
-      return true; // nothing on the phone to keep
-    }
-    const payload = {
-      exportedAt: new Date().toISOString(),
-      version: 1,
-      note: 'mBowl: phone data saved automatically right before a restore',
-      // A restorable shape when the primary was readable; otherwise the shadow.
-      sessions: Array.isArray(sessions) ? sessions : Array.isArray(shadow) ? shadow : sessions,
-      sessionsShadow: shadow,
-      balls: (() => {
-        const b = parse(raw[KEYS.BALLS]);
-        return Array.isArray(b) ? b : parse(raw[KEYS.BALLS_BACKUP]) ?? b;
-      })(),
-      settings: parse(raw[KEYS.SETTINGS]),
-      reference: parse(raw[KEYS.REFERENCE]),
-    };
+    const payload = await phoneSnapshot('mBowl: phone data saved automatically right before a restore');
+    if (!payload) return true;
     const dir = backupsDir();
     const name = keptName(KEPT_PREFIX, timeStamp(new Date()), contentsOf(payload).count, '-before-restore');
-    await new File(dir, name).write(JSON.stringify(payload));
+    await writeWhole(new File(dir, name), JSON.stringify(payload));
     prune(dir, KEPT_PREFIX, KEEP_KEPT, await largestKept(dir));
     return true;
   } catch (e) {
     console.error('[backup] could not save the current data before restore', e);
     return false;
+  }
+}
+
+/**
+ * V3-1: before a session is edited in History, keep everything as it is now, so
+ * a wrong edit can be undone with Restore from file. A delete already had a kept
+ * copy; an edit had none (the daily copy can predate the night). At most one per
+ * session per day -- the first, which is the one from before the mistakes.
+ * Best effort: a failed copy never stops the edit.
+ */
+export async function keepCopyBeforeEdit(sessionId: number | string): Promise<void> {
+  try {
+    const dir = backupsDir();
+    const id = String(sessionId).replace(/[^\w-]/g, '');
+    const now = new Date();
+    const today = `${EDIT_PREFIX}${toISODate(now)}`;
+    const done = dir
+      .list()
+      .some((e) => e instanceof File && e.name.startsWith(today) && e.name.endsWith(`-${id}.json`));
+    if (done) return;
+    const payload = await phoneSnapshot('mBowl: saved automatically right before a session was edited');
+    if (!payload) return;
+    const name = keptName(EDIT_PREFIX, timeStamp(now), contentsOf(payload).count, `-${id}`);
+    await writeWhole(new File(dir, name), JSON.stringify(payload));
+    prune(dir, EDIT_PREFIX, KEEP_EDIT);
+  } catch (e) {
+    console.warn('[backup] no copy was kept before this edit', e);
   }
 }
 
@@ -466,6 +611,7 @@ export async function restoreBackup(): Promise<Result> {
     // A save from the last second may still be waiting: let the file catch up
     // first, and keep a write from running in the middle of the restore.
     await backupJob.flush();
+    await finishInterruptedMove();
     let json: string;
     try {
       json = await backupFile().text();
@@ -548,6 +694,7 @@ export async function restoreForFirstLaunch(): Promise<{ restored: number; faile
   } catch {
     // unreadable shadow: look for a file below
   }
+  await finishInterruptedMove();
   const candidates: File[] = [];
   try {
     const main = backupFile();
@@ -561,7 +708,7 @@ export async function restoreForFirstLaunch(): Promise<{ restored: number; faile
       candidates.push(
         ...dir
           .list()
-          .filter((e): e is File => e instanceof File && (e.name.startsWith(KEPT_PREFIX) || e.name.startsWith(DAILY_PREFIX)))
+          .filter((e): e is File => e instanceof File && [KEPT_PREFIX, DAILY_PREFIX, EDIT_PREFIX].some((p) => e.name.startsWith(p)))
           // newest first by modification time; name order breaks ties
           .sort((a, b) => (b.lastModified ?? 0) - (a.lastModified ?? 0) || b.name.localeCompare(a.name)),
       );
@@ -616,9 +763,7 @@ export async function exportCsv(csv: string): Promise<Result> {
     if (!(await Sharing.isAvailableAsync())) {
       return { success: false, error: 'Sharing is not available on this device.' };
     }
-    const d = new Date();
-    const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const file = new File(Paths.cache, `mBowl-games-${stamp}.csv`);
+    const file = new File(Paths.cache, `mBowl-games-${toISODate(new Date())}.csv`);
     // A4-4: the byte-order mark is how Excel on Windows knows it's UTF-8 (curly
     // quotes and dashes in notes came out garbled).
     await file.write('\uFEFF' + csv);

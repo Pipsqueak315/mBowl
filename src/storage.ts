@@ -78,15 +78,40 @@ export function isPlainObject(data: unknown): data is Record<string, unknown> {
   return data !== null && typeof data === 'object' && !Array.isArray(data);
 }
 
+// A1-2 (v2.1 Phase 2): when a read throws, AsyncStorage 2.2.0 on iOS also forgets
+// the key until the app restarts, so the NEXT read says "missing" -- the one
+// state that may be written over. The guards held once and then let the write
+// through. A key that failed to read stays 'error' here until it has a readable
+// value again or something was written to it.
+const failedReads = new Set<string>();
+
+// A7-8 (v2.1 Phase 2): the text each of these keys last held for sure. A failed
+// write puts it back, because iOS keeps serving the value that never reached
+// the disk. Sessions have their own (revertSessionsCache); the draft and the
+// game in progress don't want it: there the newer text in memory is the better one.
+const REVERT_KEYS: ReadonlySet<string> = new Set([KEYS.BALLS, KEYS.SETTINGS, KEYS.REFERENCE]);
+const lastStored = new Map<string, string>();
+
+/** For the one writer that goes around write(): a Restore. null = unknown now. */
+export function noteStored(key: string, raw: string | null): void {
+  if (raw !== null) failedReads.delete(key);
+  if (!REVERT_KEYS.has(key)) return;
+  if (raw === null) lastStored.delete(key);
+  else lastStored.set(key, raw);
+}
+
 type RawRead = { status: 'ok'; raw: string } | { status: 'missing' } | { status: 'error' };
 
 /** Separates "key absent" from "storage threw" — `read()` below collapses both. */
 async function readRaw(key: string): Promise<RawRead> {
   try {
     const raw = await AsyncStorage.getItem(key);
-    return raw === null ? { status: 'missing' } : { status: 'ok', raw };
+    if (raw === null) return { status: failedReads.has(key) ? 'error' : 'missing' };
+    noteStored(key, raw);
+    return { status: 'ok', raw };
   } catch (e) {
     console.error('[storage] read failed for key:', key, e);
+    failedReads.add(key);
     return { status: 'error' };
   }
 }
@@ -158,7 +183,10 @@ async function read(key: string): Promise<unknown> {
     const raw = await AsyncStorage.getItem(key);
     return raw ? JSON.parse(raw) : null;
   } catch (e) {
+    // Also reached for text that won't parse; then the next readRaw() has a
+    // value and clears the mark.
     console.error('[storage] read failed for key:', key, e);
+    failedReads.add(key);
     return null;
   }
 }
@@ -192,9 +220,12 @@ async function write(key: string, value: unknown): Promise<boolean> {
 async function writeRaw(key: string, json: string): Promise<boolean> {
   try {
     await AsyncStorage.setItem(key, json);
+    noteStored(key, json);
     return true;
   } catch (e) {
     console.error('[storage] write failed for key:', key, e);
+    const before = lastStored.get(key); // A7-8, see REVERT_KEYS
+    if (before !== undefined) await AsyncStorage.setItem(key, before).catch(() => {});
     return false;
   }
 }
@@ -322,6 +353,7 @@ export async function writeDraft(data: DraftData | null): Promise<boolean> {
   if (data === null) {
     try {
       await AsyncStorage.removeItem(KEYS.DRAFT);
+      failedReads.delete(KEYS.DRAFT);
       return true;
     } catch (e) {
       console.error('[storage] write failed for key:', KEYS.DRAFT, e);
@@ -343,6 +375,10 @@ export type FramesInProgress = {
   gameId: string;
   frames: ThrowEntry[];
   updatedAt: string;
+  // A3-4, optional: the form's date and week when the game was opened, so a game
+  // reopened after a kill, with no draft, isn't dated the day it is reopened.
+  formDate?: string;
+  formWeek?: string;
 };
 
 function isFramesInProgress(v: unknown): v is FramesInProgress {
@@ -398,6 +434,7 @@ async function clearFramesInProgressNow(gameId?: string): Promise<void> {
       if (cur && cur.gameId !== gameId) return;
     }
     await AsyncStorage.removeItem(KEYS.FRAMES_IN_PROGRESS);
+    failedReads.delete(KEYS.FRAMES_IN_PROGRESS);
   } catch (e) {
     console.error('[storage] clearing the game in progress failed', e);
   }

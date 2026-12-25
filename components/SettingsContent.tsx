@@ -340,7 +340,7 @@ export default function SettingsContent({ onClose, requestCloseRef, onLockChange
     const { sessions, games, exportedAt } = file.summary;
     Alert.alert(
       'Restore from backup?',
-      `The automatic backup: ${sessionsAndGames(sessions, games)}, saved ${whenText(exportedAt)}.\n\nIt is updated after every change, so it only helps when something on the phone looks damaged. To undo a delete, use Restore from file… and pick a copy in On My iPhone → mBowl → Backups. A changed session only has the daily copies there.\n\nThis replaces all data on the phone. What's on it now is kept in Backups first.`,
+      `The automatic backup: ${sessionsAndGames(sessions, games)}, saved ${whenText(exportedAt)}.\n\nIt is updated after every change, so it only helps when something on the phone looks damaged. To undo a delete or a wrong edit, use Restore from file… and pick a copy in On My iPhone → mBowl → Backups: "kept" is from before a delete, "edit" from before an edit.\n\nThis replaces all data on the phone. What's on it now is kept in Backups first.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -1037,7 +1037,26 @@ export default function SettingsContent({ onClose, requestCloseRef, onLockChange
             haptic.tap();
             try {
               const result = await exportBackup();
-              if (!result.success) {
+              if (result.old) {
+                // S2: never hand over an old file as if it were today's.
+                const { sessions, games, exportedAt } = result.old;
+                Alert.alert(
+                  "This backup isn't up to date",
+                  result.why === 'empty'
+                    ? `There are no sessions on the phone right now, so mBowl kept its last backup: ${sessionsAndGames(sessions, games)}, saved ${whenText(exportedAt)}.`
+                    : `Some of your saved data could not be read, so mBowl kept its last good backup: ${sessionsAndGames(sessions, games)}, saved ${whenText(exportedAt)}. Relaunch the app and export again for a new one.`,
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Share the old one',
+                      onPress: async () => {
+                        const again = await exportBackup(true);
+                        if (!again.success) Alert.alert("Couldn't export", again.error ?? 'Something went wrong. Try again.');
+                      },
+                    },
+                  ]
+                );
+              } else if (!result.success) {
                 Alert.alert("Couldn't export", result.error ?? 'Something went wrong. Try again.');
               }
               void loadHealth();

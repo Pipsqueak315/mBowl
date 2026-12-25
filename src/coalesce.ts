@@ -37,14 +37,16 @@ export function createCoalescer(job: () => Promise<void>, delayMs: number): Coal
       clearTimeout(timer);
       timer = null;
     }
+    // One already waiting starts after this call, so it includes this change.
+    // Checked first: between two runs `running` is empty for a moment, and a
+    // second job used to be able to start beside the waiting one (A1-4).
+    if (queued) return queued;
     if (!running) return start();
     // One in flight may have read the data before this change: queue one more.
-    if (!queued) {
-      queued = running.then(() => {
-        queued = null;
-        return start();
-      });
-    }
+    queued = running.then(() => {
+      queued = null;
+      return start();
+    });
     return queued;
   }
 
