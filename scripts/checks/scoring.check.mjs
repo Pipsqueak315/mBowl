@@ -60,6 +60,21 @@ eq(live[2].missTag, undefined, 'an unknown tag is dropped');
 eq(live[9].throws, [], 'missing frames have no throws');
 eq(G.throwEntriesToFrameData(Array.from({ length: 12 }, () => ({ throws: ['X'] }))).length, 10, 'never more than ten');
 
+// --- A2-4 / A2-5 / A2-6: fixing an earlier frame mid-game ---
+const line = (...frames) => G.calculateScores(game(...frames)).filter((x) => x !== null);
+eq(line(f('9', '/'), f('X'), f(), f('X'), f('9', '/'), f('7')), [20], 'a strike waits for the frame being re-entered');
+eq(line(f('X'), f(), f('X'), f('9', '/')), [], 'an empty frame gives no bonus');
+eq(line(f('9', '/'), f('X'), f('8'), f('X'), f('9', '/')), [20], 'half a frame gives only its own ball');
+eq(line(f('9', '/'), f('8'), f('X')), [18], 'the first ball of an open frame still fills the spare before it');
+eq(G.frameAfter(game(f('X'), f('9', '—')), 0), 1 + 1, 'next frame already bowled: on to the live one');
+eq(G.frameAfter(game(f('X')), 0), 1, 'normal play: the next frame');
+eq(G.frameAfter(game(f('9')), 0), 0, 'unfinished frame: stay');
+eq(G.frameAfter([...all(9, () => f('X')), f('X', 'X', 'X')], 2), 9, 'a finished game lands on the 10th');
+const undone = G.removeLastThrow({ throws: ['7', '2'], note: 'n', throwNotes: { 0: 'a', 1: 'b' }, pinsStanding: [pins(7, 8, 10), pins(7)], missTag: 'yank' });
+eq(undone, { throws: ['7'], note: 'n', throwNotes: { 0: 'a' }, pinsStanding: [pins(7, 8, 10)], missTag: 'yank' }, 'undo: only the last ball, its pins and its note');
+const cleared = G.removeLastThrow(undone);
+eq([cleared.throws, cleared.throwNotes, cleared.missTag, cleared.note], [[], {}, undefined, 'n'], 'undo the first ball: the miss tag goes too, the frame note stays');
+
 // Keypad chips in frames 1-9
 const keys = (...first) => [...G.getAvailableChips(game(f(...first)), 0)].sort().join('');
 eq(keys(), ['X', '—', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].sort().join(''), 'first ball: everything');

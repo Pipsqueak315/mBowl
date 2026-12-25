@@ -1,5 +1,5 @@
 import { animateNextLayout } from '@/src/v2/motion';
-import { useState, useLayoutEffect, useEffect, useRef, useMemo } from 'react';
+import { useState, useLayoutEffect, useEffect, useRef, useMemo, type ComponentRef, type ReactNode } from 'react';
 import {
   AppState,
   View,
@@ -9,6 +9,8 @@ import {
   StyleSheet,
   ScrollView,
   Alert,
+  ActionSheetIOS,
+  Platform,
   useWindowDimensions,
 } from 'react-native';
 import { useNavigation, usePreventRemove } from 'expo-router/react-navigation';
@@ -38,7 +40,8 @@ import {
   getAvailableChips,
   getPinDeckProps,
   framesKey,
-  dropTagIfNoFirstBall,
+  removeLastThrow,
+  frameAfter,
   emptyFrames,
   throwEntriesToFrameData,
   firstIncompleteFrame,
@@ -72,33 +75,59 @@ const INPUT_SEGMENTS = [
 // Window heights below this get the compact layout (26.5). The Duo cover screen
 // is 678pt; a standard 6.1" iPhone is 844pt.
 const COMPACT_HEIGHT = 760;
+// S8: a second Confirm this soon after the last one, with nothing tapped in
+// between, is a double tap -- not the next ball.
+const DOUBLE_TAP_MS = 300;
 
 // ---------------------------------------------------------------------------
 // Sub-components
 // ---------------------------------------------------------------------------
 
-// Per-frame note toggle — rendered inside ActiveFrameCard, available in both modes
+// Per-frame note toggle — inside ActiveFrameCard in both modes, and on the
+// final-score card for the 10th (A2-3: a finished game always opens there).
 function FrameNoteField({
-  value, onChange,
+  value, onChange, onOpened, label = 'Frame note', trailing = null,
 }: {
-  value: string; onChange: (note: string) => void;
+  value: string;
+  onChange: (note: string) => void;
+  /** S9: called as the field opens, so the page can scroll it into view. */
+  onOpened: () => void;
+  label?: string;
+  /** Sits beside the toggle in the same row (the cover's "Miss?" button). */
+  trailing?: ReactNode;
 }) {
   // N16 (Phase 31A): a rotation remounts this card -- a note with text
   // reopens, so it never looks like it vanished.
-  const [open, setOpen] = useState(() => value.trim() !== '');
+  // Only a tap-to-open focuses the field, like the throw note.
+  const [startedOpen] = useState(() => value.trim() !== '');
+  const [open, setOpen] = useState(startedOpen);
+  const [focusOnOpen, setFocusOnOpen] = useState(false);
   return (
     <View style={styles.frameNoteWrapper}>
-      <TouchableOpacity activeOpacity={0.6} style={styles.frameNoteToggle} onPress={() => {
-        animateNextLayout();
-        setOpen((v) => !v);
-      }}>
-        <Text style={styles.frameNoteLabel}>Frame note</Text>
-        <IconSymbol
-          name={open ? 'chevron.up' : 'chevron.down'}
-          size={13}
-          color="#8E8E93"
-        />
-      </TouchableOpacity>
+      <View style={styles.frameNoteRow}>
+        <TouchableOpacity
+          activeOpacity={0.6}
+          style={styles.frameNoteToggle}
+          onPress={() => {
+            animateNextLayout();
+            if (!open) {
+              setFocusOnOpen(true);
+              onOpened();
+            }
+            setOpen(!open);
+          }}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open }}
+        >
+          <Text style={styles.frameNoteLabel}>{label}</Text>
+          <IconSymbol
+            name={open ? 'chevron.up' : 'chevron.down'}
+            size={13}
+            color="#8E8E93"
+          />
+        </TouchableOpacity>
+        {trailing}
+      </View>
       {open && (
         <TextInput
           style={styles.frameNoteInput}
@@ -110,9 +139,52 @@ function FrameNoteField({
           returnKeyType="done"
           // N25: Return closes the keyboard (a multiline field otherwise adds a newline)
           submitBehavior="blurAndSubmit"
+          autoFocus={focusOnOpen}
+          accessibilityLabel={label}
         />
       )}
     </View>
+  );
+}
+
+// S18 (Marcus, Dec 24): on short windows (the cover screen, the open screen in
+// landscape) the three miss chips don't fit, so one button opens them as a
+// native sheet. It shares the Frame note row and takes no extra height.
+function MissButton({ tag, onTag }: { tag: MissTag | null; onTag: (t: MissTag) => void }) {
+  function choose() {
+    if (Platform.OS !== 'ios') return;
+    const options = MISS_TAGS.map((t) => MISS_LABELS[t]);
+    if (tag) options.push('Clear tag');
+    options.push('Cancel');
+    ActionSheetIOS.showActionSheetWithOptions(
+      {
+        title: 'What went wrong on the first ball?',
+        options,
+        cancelButtonIndex: options.length - 1,
+        ...(tag ? { destructiveButtonIndex: options.length - 2 } : {}),
+      },
+      (i) => {
+        const picked = MISS_TAGS[i];
+        // Tapping the set tag clears it (setMissTag toggles), so picking the
+        // same one again from the sheet does nothing.
+        if (picked && picked !== tag) onTag(picked);
+        else if (!picked && tag && i === options.length - 2) onTag(tag);
+      },
+    );
+  }
+  return (
+    <TouchableOpacity
+      activeOpacity={0.6}
+      style={[styles.missChip, tag != null && styles.missChipOn]}
+      onPress={choose}
+      accessibilityRole="button"
+      accessibilityLabel={tag ? `First ball tagged ${MISS_LABELS[tag]}` : 'Tag this first ball as a miss'}
+      accessibilityHint="Opens a list"
+    >
+      <Text style={[styles.missChipText, tag != null && styles.missChipTextOn]} numberOfLines={1}>
+        {tag ? MISS_LABELS[tag] : 'Miss?'}
+      </Text>
+    </TouchableOpacity>
   );
 }
 
@@ -120,11 +192,15 @@ function ActiveFrameCard({
   frame,
   frameIndex,
   onNoteChange,
+  onNoteOpened,
+  missButton = null,
   compact = false,
 }: {
   frame: FrameData;
   frameIndex: number;
   onNoteChange: (note: string) => void;
+  onNoteOpened: () => void;
+  missButton?: ReactNode;
   compact?: boolean;
 }) {
   const slotCount = frameIndex === 9 ? 3 : 2;
@@ -169,7 +245,7 @@ function ActiveFrameCard({
             Frame {frameIndex + 1} · ball {ball}
           </Text>
         </View>
-        <FrameNoteField value={frame.note} onChange={onNoteChange} />
+        <FrameNoteField value={frame.note} onChange={onNoteChange} onOpened={onNoteOpened} trailing={missButton} />
       </View>
     );
   }
@@ -178,7 +254,7 @@ function ActiveFrameCard({
     <View style={styles.activeCard}>
       <Text style={styles.activeFrameLabel}>Frame {frameIndex + 1}</Text>
       <View style={styles.activeSlotsRow}>{slots}</View>
-      <FrameNoteField value={frame.note} onChange={onNoteChange} />
+      <FrameNoteField value={frame.note} onChange={onNoteChange} onOpened={onNoteOpened} />
     </View>
   );
 }
@@ -187,9 +263,11 @@ function ActiveFrameCard({
 function ThrowNoteBar({
   frame,
   onThrowNoteChange,
+  onOpened,
 }: {
   frame: FrameData;
   onThrowNoteChange: (ti: number, note: string) => void;
+  onOpened: () => void;
 }) {
   // N16: reopen after a remount when this throw already has a note; only a
   // tap-to-open focuses the field (no keyboard jumping up on rotation).
@@ -206,8 +284,12 @@ function ThrowNoteBar({
     <View style={styles.throwNoteBar}>
       <TouchableOpacity activeOpacity={0.6} style={styles.throwNoteToggle} onPress={() => {
         animateNextLayout();
-        setOpen((v) => !v);
-      }}>
+        if (!open) onOpened();
+        setOpen(!open);
+      }}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+      >
         <Text style={styles.throwNoteLabel}>Throw {ti + 1} note</Text>
         <IconSymbol
           name={open ? 'chevron.up' : 'chevron.down'}
@@ -338,6 +420,8 @@ function LogFramesBody() {
   }, [mode]);
 
   // N16: see pendingKey below.
+  const middleRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const scrollToNoteRef = useRef(false);
   const pendingPinsRef = useRef<{ key: string; standing: boolean[] } | null>(null);
 
   // Derived — all memoised on frames so scoring only reruns when frames changes
@@ -416,12 +500,25 @@ function LogFramesBody() {
     );
     throwHaptic(newFrames, chip);
     setFrames(newFrames);
-    if (isFrameComplete(newFrames, currentFrame) && currentFrame < 9) {
-      setCurrentFrame((p) => p + 1);
-    }
+    setCurrentFrame(frameAfter(newFrames, currentFrame));
   }
 
-  // Called by PinDeck.onConfirm — records both the notation and the raw pin state.
+  // S8: a fast double tap on Confirm lands its second tap on the NEXT ball's
+  // fresh deck, in the same spot, and used to record a phantom "—". Ignored
+  // only when it comes right after the last Confirm AND nothing (a pin, Strike,
+  // Spare) was tapped in between; a real "9, then a miss" is never that fast.
+  const lastConfirmRef = useRef(0);
+  const deckTouchedRef = useRef(true);
+  function confirmPins(notation: string, standing: boolean[]) {
+    const now = Date.now();
+    if (!deckTouchedRef.current && now - lastConfirmRef.current < DOUBLE_TAP_MS) return;
+    lastConfirmRef.current = now;
+    deckTouchedRef.current = false;
+    pendingPinsRef.current = null;
+    addThrowWithPins(notation, standing);
+  }
+
+  // Called by confirmPins — records both the notation and the raw pin state.
   function addThrowWithPins(notation: string, throwPinsStanding: boolean[]) {
     if (currentFrameComplete) return;
     const throwIdx = frames[currentFrame].throws.length;
@@ -433,39 +530,17 @@ function LogFramesBody() {
     });
     throwHaptic(newFrames, notation);
     setFrames(newFrames);
-    if (isFrameComplete(newFrames, currentFrame) && currentFrame < 9) {
-      setCurrentFrame((p) => p + 1);
-    }
+    setCurrentFrame(frameAfter(newFrames, currentFrame));
   }
 
   function deleteLastThrow() {
     haptic.select(); // v2.1 P7 (Keypad no longer fires its own)
     pendingPinsRef.current = null;
-    if (frames[currentFrame].throws.length > 0) {
-      setFrames((prev) =>
-        prev.map((f, i) => {
-          if (i !== currentFrame) return f;
-          return dropTagIfNoFirstBall({
-            ...f,
-            throws: f.throws.slice(0, -1),
-            pinsStanding: f.pinsStanding?.slice(0, f.throws.length - 1),
-          });
-        })
-      );
-    } else if (currentFrame > 0) {
-      const prevFi = currentFrame - 1;
-      setFrames((prev) =>
-        prev.map((f, i) => {
-          if (i !== prevFi) return f;
-          return dropTagIfNoFirstBall({
-            ...f,
-            throws: f.throws.slice(0, -1),
-            pinsStanding: f.pinsStanding?.slice(0, f.throws.length - 1),
-          });
-        })
-      );
-      setCurrentFrame(prevFi);
-    }
+    // This frame's last ball, or -- when it has none yet -- the one before it.
+    const fi = frames[currentFrame].throws.length > 0 ? currentFrame : currentFrame - 1;
+    if (fi < 0) return;
+    setFrames((prev) => prev.map((f, i) => (i === fi ? removeLastThrow(f) : f)));
+    setCurrentFrame(fi);
   }
 
   // Phase 31B: tag the first ball of a frame as a miss (tap again to clear).
@@ -534,7 +609,7 @@ function LogFramesBody() {
   }
 
   // ---- Leaving the screen (26.3) -------------------------------------------
-  // ONE "Discard Frames?" confirm guards every way out: the header Cancel
+  // ONE discard confirm guards every way out: the header Cancel
   // button, the iOS swipe-back gesture (native-stack cancels the native dismiss
   // and routes it here), and any other pop. Done sets savedRef first so it is
   // never challenged. "Unsaved" means changed since the screen opened — so
@@ -559,6 +634,7 @@ function LogFramesBody() {
   // Snapshot of the frames as the screen opened (lazy initial state: computed
   // once, on the first render, from the initial `frames`).
   const [initialFramesJson] = useState(() => framesKey(frames));
+  const [hadFrames] = useState(() => frames.some((f) => f.throws.length > 0));
   const isDirty = useMemo(() => framesKey(frames) !== initialFramesJson, [frames, initialFramesJson]);
 
   // S24 writer: every change while open is saved (small payload; AsyncStorage
@@ -618,9 +694,10 @@ function LogFramesBody() {
       repeat();
       return;
     }
+    // A9-15: "Discard frames?" read as if the saved game itself were lost.
     Alert.alert(
-      'Discard frames?',
-      'Your frame data will not be saved.',
+      hadFrames ? 'Discard changes?' : 'Discard frames?',
+      hadFrames ? 'The game goes back to the frames it had before.' : 'The frames you entered will not be saved.',
       [
         { text: 'Keep editing', style: 'cancel' },
         {
@@ -696,12 +773,17 @@ function LogFramesBody() {
 
   const isGameOver = allComplete && currentFrame === 9;
   // Phase 31B: miss tags show once the frame's first ball is in and wasn't a
-  // strike. Not on the cover screen in portrait (too tight); there, tag later
-  // on the open screen or in History -> Edit Frames.
+  // strike -- as three chips when the window is tall enough (open portrait), as
+  // one "Miss?" button in the Frame note row everywhere else (S18). The
+  // final-score card has them too, for the 10th (A2-3).
   const firstBall = frames[currentFrame].throws[0];
-  const showMissTags = !compact && !isGameOver && firstBall !== undefined && firstBall !== 'X';
+  const canTagMiss = firstBall !== undefined && firstBall !== 'X';
+  const showMissTags = !compact && canTagMiss;
+  const missButton = compact && canTagMiss ? (
+    <MissButton tag={frames[currentFrame].missTag ?? null} onTag={(t) => setMissTag(currentFrame, t)} />
+  ) : null;
   // v2.1 P3: space held for the rows that come and go inside a frame.
-  const reserveMissSlot = !compact && !isGameOver;
+  const reserveMissSlot = !compact;
   const reserveNoteSlot = mode === 'live' && inputMode === 'quick' && !isGameOver;
 
   // --- Pieces shared by every arrangement ---------------------------------
@@ -738,8 +820,13 @@ function LogFramesBody() {
   );
 
   const streak = showStreak ? (
-    <Animated.View style={[styles.streakBadge, streakAnimStyle]}>
-      <Text style={styles.streakText} numberOfLines={1}>🔥 {strikeStreak} in a row</Text>
+    <Animated.View
+      style={[styles.streakBadge, wide && styles.streakBadgeWide, streakAnimStyle]}
+      accessible
+      accessibilityLabel={`${strikeStreak} strikes in a row`}
+    >
+      {/* A9-8: cover landscape has ~40pt here, so only the number. */}
+      <Text style={styles.streakText} numberOfLines={1}>🔥 {strikeStreak}{wide ? '' : ' in a row'}</Text>
     </Animated.View>
   ) : null;
 
@@ -752,7 +839,7 @@ function LogFramesBody() {
         <Text style={styles.totalLabel}>Running total</Text>
         {showSeries && <Text style={styles.seriesText}>Series {seriesTotal}</Text>}
       </View>
-      <View style={styles.totalCenter} pointerEvents="none">{streak}</View>
+      <View style={[styles.totalCenter, wide && styles.totalCenterWide]} pointerEvents="none">{streak}</View>
       <View style={styles.totalRight}>
         {maxScore !== null && <Text style={styles.maxLabel}>Max {maxScore}</Text>}
         <Text style={[styles.totalValue, allComplete && styles.totalValueFinal]}>
@@ -763,15 +850,30 @@ function LogFramesBody() {
   );
 
 
+  // S9: on a short window the note field opens below the visible strip, so the
+  // strip scrolls to its end once the field has its place (the keyboard inset
+  // alone doesn't help there: the field is hidden above the keyboard's top).
+  function noteOpened() {
+    scrollToNoteRef.current = true;
+  }
+
   // The middle scrolls instead of overlapping when a short window can't fit
   // everything (Nov 10 Duo check F4: FRAME 1 / Running Total and Frame note /
   // Delete Last Throw collided on the cover screen).
   const middle = (
     <ScrollView
+      ref={middleRef}
       style={styles.middle}
       contentContainerStyle={styles.middleContent}
       keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="interactive"
+      automaticallyAdjustKeyboardInsets
       showsVerticalScrollIndicator={false}
+      onContentSizeChange={() => {
+        if (!scrollToNoteRef.current) return;
+        scrollToNoteRef.current = false;
+        middleRef.current?.scrollToEnd({ animated: true });
+      }}
     >
       {isGameOver ? (
         <View style={styles.completeCard}>
@@ -782,6 +884,13 @@ function LogFramesBody() {
           <ScalePressable style={styles.doneButton} onPress={handleDone}>
             <Text style={styles.doneButtonText}>Done</Text>
           </ScalePressable>
+          <FrameNoteField
+            label="Frame 10 note"
+            value={frames[9].note}
+            onChange={(note) => updateFrameNote(9, note)}
+            onOpened={noteOpened}
+            trailing={missButton}
+          />
         </View>
       ) : (
         <>
@@ -800,6 +909,8 @@ function LogFramesBody() {
           frame={frames[currentFrame]}
           frameIndex={currentFrame}
           onNoteChange={(note) => updateFrameNote(currentFrame, note)}
+          onNoteOpened={noteOpened}
+          missButton={missButton}
           compact={compact}
         />
         </>
@@ -836,6 +947,7 @@ function LogFramesBody() {
           key={`${currentFrame}-${frames[currentFrame].throws.length}`}
           frame={frames[currentFrame]}
           onThrowNoteChange={(ti, note) => updateThrowNote(currentFrame, ti, note)}
+          onOpened={noteOpened}
         />
       )}
       </View>
@@ -863,12 +975,10 @@ function LogFramesBody() {
       availablePins={pinDeckProps.availablePins}
       isFirstThrow={pinDeckProps.isFirstThrow}
       prevPinsStanding={pinDeckProps.prevPinsStanding}
-      onConfirm={(ps, notation) => {
-        pendingPinsRef.current = null;
-        addThrowWithPins(notation, ps);
-      }}
+      onConfirm={(ps, notation) => confirmPins(notation, ps)}
       initialStanding={pendingPins}
       onChange={(standing) => {
+        deckTouchedRef.current = true;
         pendingPinsRef.current = { key: pendingKey, standing };
       }}
       compact={compact}
@@ -932,7 +1042,9 @@ function LogFramesBody() {
   // instead of ~34, wider Strike / Confirm and keypad).
   return (
     <View style={styles.container}>
-      <View style={[styles.top, padSides]}>{controls}</View>
+      {/* A9-7: base padding PLUS the inset, as in cover landscape -- the inset
+          alone put the toggles against the screen edge. */}
+      <View style={[styles.top, { paddingLeft: 12 + side.left, paddingRight: 12 + side.right }]}>{controls}</View>
       <View style={padSides}>{totals}</View>
       <View style={styles.scorecardBand}>{scorecard}</View>
       <View style={styles.middleWrap}>{middle}</View>
@@ -1013,6 +1125,7 @@ const styles = StyleSheet.create({
   },
   totalLeft: { flexShrink: 0 },
   totalCenter: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
+  totalCenterWide: { paddingHorizontal: 0 },
   totalRight: { alignItems: 'flex-end', flexShrink: 0 },
   totalLabel: { fontSize: 13, color: '#8E8E93', fontWeight: '500' },
   totalValue: { fontSize: 22, fontWeight: '300', color: '#FFFFFF', fontVariant: ['tabular-nums'] },
@@ -1028,6 +1141,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     backgroundColor: '#2C2C2E',
   },
+  streakBadgeWide: { paddingHorizontal: 6 },
   streakText: { fontSize: 13, fontWeight: '600', color: '#FFD60A' },
 
   // Active frame card
@@ -1060,7 +1174,9 @@ const styles = StyleSheet.create({
     borderTopColor: '#38383A',
     paddingTop: 4,
   },
+  frameNoteRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   frameNoteToggle: {
+    flex: 1,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
@@ -1149,7 +1265,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    paddingVertical: 11,
+    minHeight: 44, // S17
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: '#38383A',
     backgroundColor: '#000000',

@@ -209,7 +209,7 @@ const styles = StyleSheet.create({
   deckCompact: { gap: 6, marginBottom: 12 },
   pinRowCompact: { gap: 8 },
   pinCompact: { width: 44, height: 44, borderRadius: 22 },
-  btnCompact: { paddingVertical: 11 },
+  btnCompact: { paddingVertical: 0 }, // S17: minHeight below keeps it at 44
   containerSide: { flexDirection: 'row', alignItems: 'center', gap: 20, paddingHorizontal: 12 },
   deckSide: { marginBottom: 0 },
   // 132 (was 150): gives the cover-landscape info column ~18pt more (Nov 11).
@@ -280,7 +280,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#2C2C2E',
     borderRadius: 999,
     paddingVertical: 14,
+    minHeight: 44,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   quickBtnText: {
     fontSize: 15,
@@ -292,7 +294,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#00CEC9',
     borderRadius: 999,
     paddingVertical: 14,
+    minHeight: 44,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   confirmBtnText: {
     fontSize: 15,

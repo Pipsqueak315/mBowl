@@ -40,7 +40,12 @@ export function isFrameComplete(frames: FrameData[], fi: number): boolean {
 }
 
 export function calculateScores(frames: FrameData[]): (number | null)[] {
-  const pins = framesToPins(frames);
+  // A2-4: bonus balls come only from the balls thrown up to and including the
+  // first unfinished frame. While an earlier frame is being re-entered, the
+  // frames after it are still full, and a strike before it used to borrow their
+  // first ball.
+  const open = frames.findIndex((_, i) => !isFrameComplete(frames, i));
+  const pins = framesToPins(open < 0 ? frames : frames.slice(0, open + 1));
   const raw: (number | null)[] = [];
   let pi = 0;
 
@@ -306,6 +311,28 @@ export function framesKey(frames: FrameData[]): string {
       };
     })
   );
+}
+
+// Where the cursor goes once a frame is finished: the next frame, or -- when
+// that one is already bowled (an earlier frame was just fixed) -- the frame
+// still being played. A finished game lands on the 10th (A2-5).
+export function frameAfter(frames: FrameData[], fi: number): number {
+  if (!isFrameComplete(frames, fi)) return fi;
+  if (fi < 9 && !isFrameComplete(frames, fi + 1)) return fi + 1;
+  return firstIncompleteFrame(frames);
+}
+
+// Undo the last ball of a frame. Its pins, its note and (when no first ball is
+// left) the miss tag go with it, so nothing sticks to the ball thrown instead
+// (A2-6).
+export function removeLastThrow(f: FrameData): FrameData {
+  const left = Math.max(0, f.throws.length - 1);
+  return dropTagIfNoFirstBall({
+    ...f,
+    throws: f.throws.slice(0, left),
+    pinsStanding: f.pinsStanding?.slice(0, left),
+    throwNotes: Object.fromEntries(Object.entries(f.throwNotes ?? {}).filter(([k]) => Number(k) < left)),
+  });
 }
 
 // Phase 31B: a miss tag belongs to a non-strike first ball; once that ball
