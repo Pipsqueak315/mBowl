@@ -38,7 +38,7 @@ r = await launch({}, { [MAIN]: backup(1, 2, 3) });
 eq([r.ids, r.flag, r.recovered], [[1, 2, 3], 'true', true], 'a backup file on the phone wins over the seeds');
 eq([alerts[0]?.title, JSON.parse(store.get(K.SETTINGS)).targetAverage], ['Data restored', 190], 'it says so, and settings come back too');
 r = await launch({ [K.SESSIONS_BACKUP]: list(7, 8) }, { [MAIN]: backup(1) });
-eq([r.ids, r.recovered], [[7, 8], true], 'a readable shadow wins over the file');
+eq([r.ids, r.recovered], [[7, 8, 1], true], 'a readable shadow wins over the file, and no night is dropped');
 r = await launch({ [K.SESSIONS]: '[]' }, { [MAIN]: backup(1, 2) });
 eq(r.ids, [], 'an emptied phone is not re-seeded');
 r = await launch({ [K.SESSIONS]: '{broken' });
@@ -70,6 +70,14 @@ r = await launch({ ...seeded, [K.SESSIONS]: list(1), [K.BALLS]: '[]', [K.BALLS_B
 eq([JSON.parse(store.get(K.BALLS))[0].id, r.recovered], ['x', true], 'balls recover the same way');
 r = await launch({ ...seeded });
 eq(r.ids, null, 'nothing left at all: no seeds a second time');
+r = await launch({ ...seeded }, { [MAIN]: backup(3, 1, 2) });
+eq([r.ids, alerts[0]?.title], [[3, 1, 2], 'Sessions recovered'], 'sessions and shadow both gone: back from the file');
+r = await launch({ ...seeded, [K.SESSIONS_BACKUP]: list(1, 2) }, { [MAIN]: backup(3, 1, 2) });
+eq(r.ids, [1, 2, 3], 'sessions gone, shadow one night behind: every night is back');
+r = await launch({ ...seeded, [K.SESSIONS]: '[]', [K.SESSIONS_BACKUP]: '[]' }, { [MAIN]: backup(1) });
+eq([r.ids, alerts.length], [[], 0], 'all sessions deleted on purpose: they stay deleted');
+r = await launch({ ...seeded, [K.SESSIONS]: list(1) }, { [MAIN]: backup(1), '/doc/mBowl-writing-mBowl-edit-x.json.tmp': { text: '{', mtime: 1 } });
+eq([alerts.length, [...files.keys()].filter((p) => p.endsWith('.tmp'))], [0, []], 'an ordinary launch: no alert, and a half-written copy is cleared');
 
 
 // A1-2: sessions that can't be read are recovered from the shadow, not left empty

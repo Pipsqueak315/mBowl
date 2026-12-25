@@ -111,8 +111,10 @@ export function noteStored(key: string, raw: string | null): void {
 
 type RawRead = { status: 'ok'; raw: string } | { status: 'missing' } | { status: 'error' };
 
-/** Separates "key absent" from "storage threw" — `read()` below collapses both. */
-async function readRaw(key: string): Promise<RawRead> {
+/** Separates "key absent" from "storage threw" — `read()` below collapses both.
+ *  Also for reading saved data outside this file: a plain AsyncStorage.getItem
+ *  that fails isn't remembered, and the next read then says "missing". */
+export async function readRaw(key: string): Promise<RawRead> {
   try {
     const raw = await AsyncStorage.getItem(key);
     if (raw === null) return { status: failedReads.has(key) ? 'error' : 'missing' };

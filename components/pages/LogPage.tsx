@@ -537,7 +537,9 @@ export default function LogPage() {
       setHistory(saved);
       defaultHouseRef.current = lastHouse(saved);
     });
-  }), []);
+    // Settings can have come back too (a Restore, launch recovery): the week.
+    if (source === 'restore') void refreshFormDate(false);
+  }), [refreshFormDate]);
 
   // ---- Reload balls (+ S19 settings) when Settings modal closes -----------
   const wasSettingsOpen = useRef(false);

@@ -127,31 +127,35 @@ export async function initStorage(): Promise<LaunchResult> {
   // Sessions
   const sessionsRead = await readSessionsResult();
   // Also when the read FAILED (A1-2): a failed read stays failed for this whole
-  // run now, so a sessions file that can never be read again would otherwise
-  // never be recovered. The shadow normally holds the same data, but its last
-  // write can have failed too (that is only logged), so a session that is only in
-  // the backup file is added back, and Marcus is told.
+  // run now, so sessions that can never be read again would otherwise never be
+  // recovered. The shadow normally holds the same data, but its last write can
+  // have failed too (that is only logged), so a session that is only in the
+  // backup file is added back, and Marcus is told. A stored empty list ('ok') is
+  // only ever recovered from the shadow: that can be a real "deleted them all".
   if (sessionsRead.value.length === 0) {
     try {
-      const raw = await AsyncStorage.getItem(KEYS.SESSIONS_BACKUP);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (isValidSessionArray(parsed)) {
-          let list: Session[] = parsed;
-          if (sessionsRead.status === 'error') {
-            const have = new Set(parsed.map((s) => String(s.id)));
-            list = [...parsed, ...(await mainFileParts()).sessions.filter((s) => !have.has(String(s.id)))];
-          }
-          if (await writeSessions(list)) {
-            recovered = true;
-            if (sessionsRead.status === 'error') {
-              Alert.alert(
-                'Sessions recovered',
-                `Your saved sessions could not be read, so mBowl used its second copy: ${list.length} session${list.length === 1 ? '' : 's'}. Check that your latest night is there. If it isn't, use Settings → Restore from file… and pick the newest copy in the Backups folder.`
-              );
-            }
-          }
-          console.warn('[mBowl] sessions restored from backup');
+      let shadow: Session[] = [];
+      try {
+        const parsed: unknown = JSON.parse((await AsyncStorage.getItem(KEYS.SESSIONS_BACKUP)) ?? 'null');
+        if (isValidSessionArray(parsed)) shadow = parsed;
+      } catch (e) {
+        console.error('[storage] sessions shadow unreadable', e);
+      }
+      let list = shadow;
+      const gone = sessionsRead.status !== 'ok';
+      // No shadow either: the file alone is used only when the key is really gone.
+      if (gone && (shadow.length > 0 || sessionsRead.status === 'missing')) {
+        const have = new Set(shadow.map((s) => String(s.id)));
+        list = [...shadow, ...(await mainFileParts()).sessions.filter((s) => !have.has(String(s.id)))];
+      }
+      if (list.length > 0 && (await writeSessions(list))) {
+        recovered = true;
+        console.warn('[mBowl] sessions restored from backup');
+        if (gone) {
+          Alert.alert(
+            'Sessions recovered',
+            `Your saved sessions could not be read, so mBowl used its other copies: ${list.length} session${list.length === 1 ? '' : 's'}. Check that your latest night is there (a night you deleted may be back). If one is missing, use Settings → Restore from file… and pick the newest copy in the Backups folder.`
+          );
         }
       }
     } catch (e) {

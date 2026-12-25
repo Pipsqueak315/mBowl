@@ -56,6 +56,10 @@ for (const file of files) {
     check(has.length === 0 || has.length === 3, `a ScrollView in ${r} has all three keyboard props`, `only ${has.join(', ')}`);
   }
 
+  // 3e. Saved data is read through src/storage.ts, which remembers a failed read
+  // (iOS answers "missing" after one). Shadows and hand-off keys are fine.
+  if (r !== 'src/storage.ts') check(!/AsyncStorage\.(multiGet|getItem\(KEYS\.(SESSIONS|BALLS|SETTINGS|REFERENCE|DRAFT)\))/.test(src), `saved data is read through storage.ts in ${r}`);
+
   // 4. AsyncStorage is the only storage.
   check(!/expo-sqlite|react-native-mmkv|realm/.test(src), `AsyncStorage only in ${r}`);
 }

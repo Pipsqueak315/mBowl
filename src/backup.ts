@@ -11,6 +11,7 @@ import {
   isBallArray,
   isPlainObject,
   noteStored,
+  readRaw,
   KEYS,
 } from './storage';
 import { AppState } from 'react-native';
@@ -546,19 +547,19 @@ async function restoreFromJson(json: string): Promise<Result> {
  * there is nothing on the phone to keep.
  */
 async function phoneSnapshot(note: string): Promise<BackupPayload | null> {
-  const pairs = await AsyncStorage.multiGet([
-    KEYS.SESSIONS,
-    KEYS.SESSIONS_BACKUP,
-    KEYS.BALLS,
-    KEYS.BALLS_BACKUP,
-    KEYS.SETTINGS,
-    KEYS.REFERENCE,
-  ]);
-  const raw = Object.fromEntries(pairs) as Record<string, string | null>;
-  const main = [KEYS.SESSIONS, KEYS.SESSIONS_BACKUP, KEYS.BALLS, KEYS.SETTINGS, KEYS.REFERENCE];
-  if (main.every((k) => raw[k] == null)) return null;
+  // Through readRaw(), one by one: a read that fails here must be remembered, or
+  // the next one says "missing" and a Submit would replace the whole history.
+  const raw: Record<string, string | null> = {};
+  const failed: string[] = [];
+  for (const key of [KEYS.SESSIONS, KEYS.SESSIONS_BACKUP, KEYS.BALLS, KEYS.BALLS_BACKUP, KEYS.SETTINGS, KEYS.REFERENCE]) {
+    const r = await readRaw(key);
+    raw[key] = r.status === 'ok' ? r.raw : null;
+    if (r.status === 'error') failed.push(key);
+  }
+  if (failed.length === 0 && Object.values(raw).every((v) => v === null)) return null;
 
   const unreadable: Record<string, string> = {};
+  for (const key of failed) unreadable[key] = '(could not be read)';
   /** The parsed value when the app could use it; the raw text is kept otherwise. */
   function take<T>(key: string, isValid: (v: unknown) => v is T): T | null {
     const text = raw[key];

@@ -304,6 +304,17 @@ eq((await S.readSettingsResult()).status, 'ok', 'a write clears it too');
 eq((await S.readFramesInProgress()), null, '(an ordinary missing key is still just missing)');
 eq(await S.draftKeyState(), 'missing', 'the same for the draft');
 
+// The copy before an edit reads first. If ITS read fails, that counts too:
+// "missing" after it would let a Submit replace the whole history.
+await fresh();
+disk.failReads.add(S.KEYS.SESSIONS);
+await B.keepCopyBeforeEdit(1);
+eq((await S.readSessionsResult()).status, 'error', 'a failed read inside the copy is remembered');
+const partial = JSON.parse(files.get(edits()[0]).text);
+eq([partial.sessions.length, Object.keys(partial.unreadable)], [2, [S.KEYS.SESSIONS]], 'the copy uses the shadow and says so');
+eq((await B.restoreFromPickedJson(pretty)).success, true, 'and a Restore still works on that phone');
+eq((await S.readSessionsResult()).status, 'ok', 'which makes it readable again');
+
 // V1-1: settings / reference gone from the phone, still in the file
 await fresh();
 store.delete(S.KEYS.REFERENCE); store.delete(S.KEYS.SETTINGS);
