@@ -35,6 +35,12 @@ jobs:
     if: github.ref == 'refs/heads/master'
     steps:
       - uses: actions/checkout@v5
+      # Same setup as ota.yml: eas-cli reads app.json, whose plugins need node_modules.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
       - name: Check the group ID looks like a full UUID
         env:
           GROUP: ${{ github.event.inputs.group }}
