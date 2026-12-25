@@ -108,7 +108,7 @@ eq([store.has(K.SETTINGS), r.recovered], [false, false], 'nothing worth having i
 disk.failWrites.add(K.SESSIONS);
 r = await launch({ ...seeded, [K.SESSIONS_BACKUP]: list(1, 2) }, { [MAIN]: backup(1, 2) });
 disk.failWrites.clear();
-eq([r.recovered, (await S.readSessionsResult()).status], [false, 'error'], 'disk full during recovery: sessions count as unreadable, not as none');
+eq([r.ids, (await S.readSessionsResult()).status], [null, 'error'], 'disk full during recovery: sessions count as unreadable, not as none');
 disk.failReads.add(K.SESSIONS_BACKUP);
 r = await launch({ ...seeded, [K.SESSIONS_BACKUP]: list(4, 3) }, { [MAIN]: backup(3) });
 eq([r.ids, JSON.parse(store.get(K.SESSIONS_BACKUP)).length, (await S.readSessionsResult()).status], [null, 2, 'error'], 'a shadow that fails to read is never written over by an older file');
