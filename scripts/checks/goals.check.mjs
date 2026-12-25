@@ -63,6 +63,9 @@ const night = (week, scores, type = 'league') => ({
   eq(bowled(...upTo(11), at(12, 5), at(13)), 13, 'goal: once the season reaches it, it counts once');
   eq(bowled(...upTo(7), at(9), at(8, 9, 'makeup')), 9, 'goal: a makeup bowled late changes nothing');
   eq(bowled(at(1), at(2), at(4)), 4, 'goal: an absent week still counts as gone by');
+  // The start date was moved a week later after those nights were logged.
+  eq(bowled(at(2, 1), at(3, 2), at(5, 4), at(6, 5)), 6, 'goal: every week one ahead is just the numbering, absent weeks still count');
+  eq(bowled(at(2, 1), at(3, 2), at(5, 4), at(12, 5)), 6, 'goal: and a pre-bowl on top is still one week');
   eq(computeGoalPath([...upTo(5), at(12, 5)], 190, 30).weeksBowled, 12, 'goal: no season start: the highest week, as before');
 }
 

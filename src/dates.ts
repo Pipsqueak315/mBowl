@@ -62,6 +62,26 @@ export function formDateIsStale(formDate: Date, lastCurrentAt: number, now: Date
   return now.getHours() >= NIGHT_ENDS_HOUR || now.getTime() - lastCurrentAt >= STALE_MS;
 }
 
+/**
+ * What to do about the Log form's date, both on coming back to the page and
+ * right before a game is opened (row or Live game button):
+ *   'keep' it, 'move' it to today (empty form), or 'ask' (only prep typed).
+ */
+export function formDateStep(f: {
+  date: Date;
+  lastCurrentAt: number;
+  now: Date;
+  /** a score, ball, frames, notes: the date belongs to that night */
+  bowled: boolean;
+  /** anything at all typed, e.g. the opponent */
+  prep: boolean;
+  /** Marcus picked it, or already answered */
+  pinned: boolean;
+}): 'keep' | 'move' | 'ask' {
+  if (f.bowled || f.pinned || !formDateIsStale(f.date, f.lastCurrentAt, f.now)) return 'keep';
+  return f.prep ? 'ask' : 'move';
+}
+
 /** S10: an unfinished session from an earlier day with nothing bowled in it yet
  *  (only an opponent typed ahead). Its date could be right (entered late) or old
  *  (prepped the day before), so the app asks. A date still to come was picked. */

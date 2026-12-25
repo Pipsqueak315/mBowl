@@ -206,7 +206,7 @@ export default function SettingsContent({ onClose, requestCloseRef, onLockChange
   const [certEnds, setCertEnds] = useState<Date | null | undefined>(undefined);
   useEffect(() => { void readCertExpiry().then(setCertEnds); }, []);
   const [exportingCsv, setExportingCsv] = useState(false);
-  const [careEdit, setCareEdit] = useState<{ ballId: string; field: 'resurfacedOn' | 'oilExtractedOn'; date: Date } | null>(null);
+  const [careEdit, setCareEdit] = useState<{ ballId: string; field: 'resurfacedOn' | 'oilExtractedOn'; date: Date; openedOn: string } | null>(null);
   async function loadHealth() {
     const [saved, at] = await Promise.all([readSessions(), lastBackupAt()]);
     setSessionsForStats(saved);
@@ -474,13 +474,22 @@ export default function SettingsContent({ onClose, requestCloseRef, onLockChange
     saveBallsData(ballsRef.current.map(b => (b.id === id ? { ...b, strength: value } : b)));
   }
 
-  function addBall() {
+  async function saveCareEdit(): Promise<void> {
+    if (!careEdit) return;
+    const { ballId, field, date } = careEdit;
+    animateNextLayout();
+    setCareEdit(null);
+    await saveBallsData(ballsRef.current.map(b => (b.id === ballId ? withCare(b, field, toISODate(date)) : b)));
+  }
+
+  /** False when the ball can't be added as typed (says why). */
+  async function addBall(): Promise<boolean> {
     const trimmed = newBallName.trim();
-    if (!trimmed) return;
+    if (!trimmed) return false;
     // S13: two balls with one name would share every game.
-    if (balls.some(b => b.name.trim().toLowerCase() === trimmed.toLowerCase())) {
+    if (ballsRef.current.some(b => b.name.trim().toLowerCase() === trimmed.toLowerCase())) {
       Alert.alert('Already in your roster', `There is already a ball called "${trimmed}". Give this one a different name.`);
-      return;
+      return false;
     }
     const newBall: Ball = {
       id: String(Date.now()),
@@ -489,12 +498,14 @@ export default function SettingsContent({ onClose, requestCloseRef, onLockChange
       strength: newBallStrength,
       active: true,
     };
-    const updated = [...balls, newBall].sort((a, b) => a.strength - b.strength);
-    saveBallsData(updated);
+    // From the ref: closing Settings can save a rename just before this.
+    const updated = [...ballsRef.current, newBall].sort((a, b) => a.strength - b.strength);
     animateNextLayout();
     setNewBallName('');
     setNewBallStrength(3);
     setAddingBall(false);
+    await saveBallsData(updated);
+    return true;
   }
 
   // ---------------------------------------------------------------------------
@@ -516,7 +527,11 @@ export default function SettingsContent({ onClose, requestCloseRef, onLockChange
   // What the open editor started from: a changed one is never dropped silently.
   const seasonOpenedRef = useRef<string>('');
   const seasonDirty = seasonDraft !== null && JSON.stringify(seasonDraft) !== seasonOpenedRef.current;
-  useEffect(() => { onLockChange(seasonDirty); }, [seasonDirty, onLockChange]);
+  const newBallDirty = addingBall && newBallName.trim() !== '';
+  const careDirty = careEdit !== null && toISODate(careEdit.date) !== careEdit.openedOn;
+  // Drag to close is off while something has its own Save button and isn't saved.
+  const unsaved = seasonDirty || newBallDirty || careDirty;
+  useEffect(() => { onLockChange(unsaved); }, [unsaved, onLockChange]);
 
   function openAddSeason() {
     animateNextLayout();
@@ -612,21 +627,48 @@ export default function SettingsContent({ onClose, requestCloseRef, onLockChange
     });
   }
 
+  function askToSave(title: string, message: string): Promise<'stay' | 'drop' | 'save'> {
+    return new Promise(resolve =>
+      Alert.alert(title, message, [
+        { text: 'Keep editing', style: 'cancel', onPress: () => resolve('stay') },
+        { text: "Don't save", style: 'destructive', onPress: () => resolve('drop') },
+        { text: 'Save', onPress: () => resolve('save') },
+      ], { cancelable: false })
+    );
+  }
+
+  /** Before the open season editor is replaced or closed. True = go on. */
+  async function settleSeason(): Promise<boolean> {
+    if (!seasonDirty) return true;
+    const answer = await askToSave('Save this season?', 'You changed a season and have not saved it.');
+    if (answer === 'save') return saveSeasonDraft();
+    return answer === 'drop';
+  }
+
   // Every way out of Settings (A7-5): save what is still open in a field first.
-  // A half-edited season is asked about.
+  // Whatever has its own Save button is asked about.
+  const closingRef = useRef(false);
   async function requestClose() {
-    Keyboard.dismiss();
-    flushGoals();
-    if (renamingRef.current) await commitRename(renamingRef.current);
-    if (!seasonDirty) {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    try {
+      Keyboard.dismiss();
+      flushGoals();
+      if (renamingRef.current) await commitRename(renamingRef.current);
+      if (!(await settleSeason())) return;
+      if (newBallDirty) {
+        const answer = await askToSave(`Add "${newBallName.trim()}"?`, 'You typed a new ball and have not saved it.');
+        if (answer === 'stay' || (answer === 'save' && !(await addBall()))) return;
+      }
+      if (careDirty) {
+        const answer = await askToSave('Save the new date?', 'You changed a Ball care date and have not saved it.');
+        if (answer === 'stay') return;
+        if (answer === 'save') await saveCareEdit();
+      }
       onClose();
-      return;
+    } finally {
+      closingRef.current = false;
     }
-    Alert.alert('Save this season?', 'You changed a season and have not saved it.', [
-      { text: 'Keep editing', style: 'cancel' },
-      { text: "Don't save", style: 'destructive', onPress: onClose },
-      { text: 'Save', onPress: () => void saveSeasonDraft().then(ok => { if (ok) onClose(); }) },
-    ]);
   }
   requestCloseRef.current = () => void requestClose();
 
@@ -744,9 +786,10 @@ export default function SettingsContent({ onClose, requestCloseRef, onLockChange
           <TouchableOpacity activeOpacity={0.6}
             style={styles.addLinkTap}
             hitSlop={{ left: 12, right: 12 }}
-            onPress={() =>
-              seasonDraft && seasonDraftIsNew ? closeSeasonEditor() : openAddSeason()
-            }
+            onPress={() => {
+              if (seasonDraft && seasonDraftIsNew) closeSeasonEditor();
+              else void settleSeason().then(ok => { if (ok) openAddSeason(); });
+            }}
           >
             <Text style={styles.addLink}>
               {seasonDraft && seasonDraftIsNew ? 'Cancel' : 'Add season'}
@@ -765,7 +808,7 @@ export default function SettingsContent({ onClose, requestCloseRef, onLockChange
               {seasonDraft && !seasonDraftIsNew && seasonDraft.id === s.id ? (
                 renderSeasonEditor()
               ) : (
-                <TouchableOpacity activeOpacity={0.6} style={styles.seasonRow} onPress={() => openEditSeason(s)}>
+                <TouchableOpacity activeOpacity={0.6} style={styles.seasonRow} onPress={() => void settleSeason().then(ok => { if (ok) openEditSeason(s); })}>
                   <View style={styles.seasonRowText}>
                     <Text style={styles.seasonLabel}>{s.label}</Text>
                     <Text style={styles.seasonRange}>
@@ -863,7 +906,7 @@ export default function SettingsContent({ onClose, requestCloseRef, onLockChange
             </View>
             <ScalePressable
               style={[styles.saveBtn, !newBallName.trim() && styles.saveBtnDisabled]}
-              onPress={addBall}
+              onPress={() => void addBall()}
               disabled={!newBallName.trim()}
             >
               <Text style={styles.saveBtnText}>Save ball</Text>
@@ -955,11 +998,8 @@ export default function SettingsContent({ onClose, requestCloseRef, onLockChange
                               onPress={() => {
                                 Keyboard.dismiss();
                                 animateNextLayout();
-                                setCareEdit(editing ? null : {
-                                  ballId: ball.id,
-                                  field,
-                                  date: parseISODate(ball[field]),
-                                });
+                                const from = parseISODate(ball[field]);
+                                setCareEdit(editing ? null : { ballId: ball.id, field, date: from, openedOn: toISODate(from) });
                               }}
                               accessibilityRole="button"
                               accessibilityState={{ expanded: editing }}
@@ -989,11 +1029,8 @@ export default function SettingsContent({ onClose, requestCloseRef, onLockChange
                                   <TouchableOpacity activeOpacity={0.6}
                                     style={styles.careAction}
                                     onPress={() => {
-                                      const iso = toISODate(careEdit.date);
-                                      animateNextLayout();
-                                      setCareEdit(null);
                                       haptic.tap();
-                                      saveBallsData(balls.map(b => (b.id === ball.id ? withCare(b, field, iso) : b)));
+                                      void saveCareEdit();
                                     }}
                                   >
                                     <Text style={styles.pickerDoneText}>Save</Text>

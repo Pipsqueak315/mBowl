@@ -44,6 +44,9 @@ export function currentNative() {
   const { version, extra: _extra, web: _web, experiments: _exp, assetBundlePatterns: _abp, ...appConfig } = expo;
   return {
     version,
+    // Every direct dependency. The patterns above only know today's names, and
+    // the next native package may be called anything (lottie-react-native).
+    dependencies: Object.keys(json('package.json').dependencies).sort(),
     packages: Object.fromEntries(Object.entries(packages).sort(([a], [b]) => (a < b ? -1 : 1))),
     appConfig,
   };

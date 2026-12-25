@@ -75,7 +75,7 @@ import {
   firstUnscoredGame,
 } from '@/src/v2/liveGame';
 import type { ThrowEntry, Ball, DraftData, Settings, Session, LaneCondition, DrillCounts, DrillTarget } from '@/src/types';
-import { formDateIsStale, formatDayDate, shouldAskAboutDate, toISODate, weekFor } from '@/src/dates';
+import { formDateStep, formatDayDate, shouldAskAboutDate, toISODate, weekFor } from '@/src/dates';
 import {
   CONDITION_SEGMENTS,
   MADE_CUT_SEGMENTS,
@@ -487,15 +487,29 @@ export default function LogPage() {
       )
     );
   }, []);
+  /** Asks (once at a time) and applies the answer. */
+  const settleDate = useCallback(async (old: Date): Promise<void> => {
+    if (askingDateRef.current) return;
+    askingDateRef.current = true;
+    const today = await askAboutDate(old);
+    askingDateRef.current = false;
+    if (today) setDateToToday();
+    else dateUserSetRef.current = true; // pinned: never asked or moved again
+  }, [askAboutDate, setDateToToday]);
   const refreshFormDate = useCallback(async (canAsk = true) => {
     const prevSettings = settingsRef.current;
     // readSettings() never throws (read() catches; a failed read gives the
     // defaults) -- same exposure as the mount read, untouched forms only.
     const fresh = await readSettings();
     settingsRef.current = fresh;
+    // A game with throws in it is open in Log Frames, or its frames are on their
+    // way back: that night is being bowled. An EMPTY one left open since an
+    // earlier day doesn't hold the date (review, Dec 24).
+    if (openTokenRef.current !== null) {
+      const open = await readFramesInProgress();
+      if (open?.frames.some((fr) => fr.throws.length > 0)) return;
+    }
     const f = liveFormRef.current;
-    // A game is open in Log Frames, or its frames are on their way back.
-    if (openTokenRef.current !== null) return;
     if (!initialized.current || f.blocked || f.hasContent || dateUserSetRef.current) return;
     const now = new Date();
     if (toISODate(f.date) === toISODate(now)) {
@@ -503,26 +517,22 @@ export default function LogPage() {
       // seen to be today, so a night that crosses midnight stays put.
       dateSetAtRef.current = now.getTime();
     } else {
-      if (!formDateIsStale(f.date, dateSetAtRef.current, now)) return;
-      if (!f.hasPrep) {
-        setDateToToday();
-        return;
+      const step = formDateStep({
+        date: f.date, lastCurrentAt: dateSetAtRef.current, now, bowled: false, prep: f.hasPrep, pinned: false,
+      });
+      if (step === 'move') setDateToToday();
+      // Only over the Log page or its own Log Frames screen, never over another
+      // tab or a sheet that is still closing; the next focus asks instead.
+      if (step === 'ask' && canAsk && (navigation.isFocused() || openTokenRef.current !== null)) {
+        await settleDate(f.date);
       }
-      // Only over the Log page itself, never over another tab or a sheet that
-      // is still closing; the next focus asks instead.
-      if (!canAsk || askingDateRef.current || !navigation.isFocused()) return;
-      askingDateRef.current = true;
-      const today = await askAboutDate(f.date);
-      askingDateRef.current = false;
-      if (today) setDateToToday();
-      else dateUserSetRef.current = true; // pinned: never asked or moved again
       return;
     }
     if (f.week === String(weekFor(f.date, prevSettings))) {
       const next = String(weekFor(f.date, fresh));
       if (next !== f.week) setWeek(next);
     }
-  }, [askAboutDate, navigation, setDateToToday]);
+  }, [navigation, setDateToToday, settleDate]);
   useFocusEffect(
     useCallback(() => {
       void refreshFormDate();
@@ -1080,6 +1090,22 @@ export default function LogPage() {
     // v2.1 (review pass 3): any open of Log Frames answers a pending Live game
     // request -- a held request must never re-fire on a later Log focus.
     clearLiveGameRequest();
+    // The Live game button can open a game in the same moment this page comes
+    // back, before the focus check above has run, and once a game has frames its
+    // date is never questioned again. So the date is settled here first.
+    const f = liveFormRef.current;
+    const step = formDateStep({
+      date: f.date, lastCurrentAt: dateSetAtRef.current, now: new Date(),
+      bowled: f.hasContent, prep: f.hasPrep, pinned: dateUserSetRef.current,
+    });
+    if (step === 'ask') {
+      void settleDate(f.date).then(() => pushLogFrames(game, index));
+      return;
+    }
+    if (step === 'move') setDateToToday();
+    pushLogFrames(game, index);
+  }
+  function pushLogFrames(game: Game, index: number) {
     const token = String(Date.now()) + Math.random().toString(36).slice(2, 8);
     openTokenRef.current = token;
     router.push({
